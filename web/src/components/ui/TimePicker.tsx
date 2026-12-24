@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Clock } from "lucide-react";
+import { usePortalPopover } from "../../hooks/usePortalPopover";
 
 interface TimePickerProps {
   value: string; // "HH:MM"
@@ -24,6 +26,16 @@ export const TimePicker: React.FC<TimePickerProps> = ({ value, onChange }) => {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value || "09:00");
   const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const portalPos = usePortalPopover({
+    open,
+    anchorRef: rootRef,
+    preferredDirection: "up",
+    align: "left",
+    width: 264,
+    estimatedHeight: 260,
+    offset: 6,
+  });
   const { hh, mm } = useMemo(() => parseTime(value), [value]);
 
   useEffect(() => {
@@ -33,7 +45,12 @@ export const TimePicker: React.FC<TimePickerProps> = ({ value, onChange }) => {
   useEffect(() => {
     if (!open) return;
     const onOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
@@ -87,8 +104,15 @@ export const TimePicker: React.FC<TimePickerProps> = ({ value, onChange }) => {
         </button>
       </div>
 
-      {open && (
-        <div className="dc-pop absolute left-0 bottom-full z-50 mb-1.5 w-[264px] overflow-hidden rounded-xl border border-[var(--dc-border-strong)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-lg)]">
+      {open &&
+        portalPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={portalPos.style}
+            className="dc-pop overflow-hidden rounded-xl border border-[var(--dc-border-strong)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-lg)]"
+          >
           {/* Quick Presets */}
           <div className="flex items-center justify-between gap-1 border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-2">
             {QUICK_TIMES.map((qt) => {
@@ -161,8 +185,9 @@ export const TimePicker: React.FC<TimePickerProps> = ({ value, onChange }) => {
               </div>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

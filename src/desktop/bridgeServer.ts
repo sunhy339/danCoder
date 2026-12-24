@@ -173,7 +173,9 @@ export async function startDesktopBridgeServer(
     getStatusText: () => {
       const onlineTools = controller.listOnlineGeneralTools();
       const mcpCount = onlineTools.filter((n) => n.startsWith("mcp__")).length;
-      const capBase = mcpCount > 0 ? `多轮对话 · 看图分析 · 联网检索 · 在线 MCP (${mcpCount} 个工具)` : "多轮对话 · 看图分析 · 联网检索";
+      const capBase = mcpCount > 0
+        ? `多轮对话 · 看图分析 · 生图/出图 · 生成文件 · 联网检索 · 在线 MCP (${mcpCount} 个工具)`
+        : "多轮对话 · 看图分析 · 生图/出图 · 生成文件 · 联网检索";
       if (!imBoundProjectPath) {
         return `运行模式: 通用模式（未绑定本地项目）\n可用能力: ${capBase}\n当前模型: ${controller.config.model}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}\n提示: 直接发消息或图片即可对话与联网检索；需要操作本机项目请先发 /ws 选择项目。`;
       }
@@ -246,12 +248,15 @@ export async function startDesktopBridgeServer(
       return controller.runOnlineAssistantChat(messages, {
         onProgress: opts?.onProgress,
         onTextDelta: opts?.onTextDelta,
+        onAttachment: opts?.onAttachment,
         systemPrompt: [
           "You are DanCoder, a general-purpose AI assistant responding via IM (Feishu / Telegram).",
-          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, image analysis, web search, online MCP tools, and software/engineering questions.",
-          "IMPORTANT: You are currently in General Online Mode with access ONLY to safe online tools (web_search, web_fetch, and connected online MCP tools). You have NO local filesystem or shell tools.",
+          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, image analysis, web search, online MCP tools, generating real images, generating downloadable files, and software/engineering questions.",
+          "IMPORTANT: You are currently in General Online Mode with access ONLY to safe online & isolated artifact tools (`web_search`, `web_fetch`, `generate_image`, `render_visual_image`, `create_file`, and connected online MCP tools). You have NO access to local user projects or shell commands.",
+          "- IMAGE GENERATION: When the user asks you to generate/draw/create an image, avatar, poster, chart, diagram, card, or illustration, NEVER refuse or only output a text prompt. Call `generate_image` first (for AI photography/illustrations) or `render_visual_image` (for crisp SVG/HTML posters, avatars, charts, icons, diagrams). If `generate_image` reports AI image generation is not enabled in settings yet, IMMEDIATELY fall back to `render_visual_image` with richly crafted layered SVG/HTML art so the user still receives a real high-res PNG image directly in chat, and briefly note they can enable AI image generation in DanCoder「设置 → 模型与运行时 → 编辑模型供应商」for diffusion/photorealistic models.",
+          "- FILE GENERATION: When the user asks for a file (e.g., Markdown report, CSV, JSON, HTML page, SVG, code snippet as file, document), call `create_file` so the real file is uploaded and sent directly as a chat attachment.",
           "- Use web_search / web_fetch / connected MCP tools whenever fresh external information or documentation is helpful.",
-          "- Never claim you can directly read/edit local files or run local commands in this mode; if the user wants to work on a local project, tell them to pick a project with `/ws` and run `/agent <任务>`.",
+          "- Never claim you can read/edit the user's local project files or run local commands in this mode; if they want to work on a local project, tell them to pick a project with `/ws` and run `/agent <任务>`.",
           "- Never mention or expose raw local filesystem paths.",
           "- Be concise, clear, and well-structured.",
         ].join("\n"),
@@ -276,9 +281,26 @@ export async function startDesktopBridgeServer(
       }
       let finalReply = "";
       let turnAborted = false;
+      const wantsFileDelivery = /(发给我|发到飞书|发回飞书|传给我|生成.*(?:图|文件|报告|文档|表格|csv|pdf|md|html)|导出)/i.test(prompt);
+      const writtenCandidates = new Map<string, "image" | "file">();
       const unsub = controller.eventBus.subscribe((ev) => {
         if (ev.type === "tool_start") {
           opts?.onProgress?.(`正在执行工具：${ev.toolName}`);
+          const rawPath =
+            typeof ev.args?.output_path === "string"
+              ? ev.args.output_path
+              : typeof ev.args?.path === "string"
+                ? ev.args.path
+                : "";
+          if (rawPath && (ev.toolName === "generate_image" || ev.toolName === "write_file")) {
+            const abs = path.isAbsolute(rawPath) ? rawPath : path.resolve(controller.config.workspaceRoot, rawPath);
+            const ext = path.extname(abs).toLowerCase();
+            if ([".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext)) {
+              writtenCandidates.set(abs, "image");
+            } else if (wantsFileDelivery && [".pdf", ".md", ".csv", ".xlsx", ".docx", ".pptx", ".html", ".svg", ".txt", ".json", ".zip"].includes(ext)) {
+              writtenCandidates.set(abs, "file");
+            }
+          }
         } else if (ev.type === "thinking_delta") {
           opts?.onProgress?.("正在深度思考与规划...");
         } else if (ev.type === "turn_end") {
@@ -291,6 +313,16 @@ export async function startDesktopBridgeServer(
       try {
         broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
         await controller.submitInput(prompt, opts?.images);
+        if (opts?.onAttachment && writtenCandidates.size > 0) {
+          let emitted = 0;
+          for (const [absPath, kind] of writtenCandidates) {
+            if (emitted >= 3) break;
+            if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+              opts.onAttachment({ kind, filePath: absPath, fileName: path.basename(absPath) });
+              emitted += 1;
+            }
+          }
+        }
         if (turnAborted) {
           return finalReply
             ? `${finalReply}\n\n⚠️ （任务中途被中断，以上为中止前输出）`

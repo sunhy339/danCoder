@@ -9,10 +9,11 @@ import type {
   ToolDefinition,
 } from "../contracts/types.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
+import { buildOnlineArtifactTools, type OnlineArtifactAttachment } from "./onlineArtifactTools.js";
 
 const SAFE_ONLINE_BUILTIN_TOOLS = new Set(["web_search", "web_fetch"]);
 const MAX_ONLINE_MCP_TOOLS = 16;
-const MAX_ONLINE_TOOL_STEPS = 4;
+const MAX_ONLINE_TOOL_STEPS = 6;
 
 /**
  * Strictly filters registered tools to zero-local-impact online capabilities:
@@ -35,6 +36,9 @@ export function selectSafeOnlineTools(allTools: readonly ToolDefinition<any>[]):
 export function formatOnlineToolStage(toolName: string): string {
   if (toolName === "web_search") return "正在联网搜索资料...";
   if (toolName === "web_fetch") return "正在读取网页内容...";
+  if (toolName === "generate_image") return "正在调用 AI 生图模型绘制图片...";
+  if (toolName === "render_visual_image") return "正在渲染高清 PNG 图片...";
+  if (toolName === "create_file") return "正在生成文件并准备回传...";
   if (toolName.startsWith("mcp__")) {
     const clean = toolName.replace(/^mcp__(?:conn_)?/, "").replace(/__/g, " · ");
     return `正在调用在线服务：${clean}`;
@@ -53,8 +57,12 @@ export async function runOnlineAssistantChat(params: {
   reasoningEffort?: ReasoningEffort;
   onProgress?: (stage: string) => void;
   onTextDelta?: (accumulated: string) => void;
+  onAttachment?: (attachment: OnlineArtifactAttachment) => void;
 }): Promise<string> {
-  const allowedTools = selectSafeOnlineTools(params.allTools);
+  const artifactTools = params.onAttachment
+    ? buildOnlineArtifactTools({ allTools: params.allTools, onAttachment: params.onAttachment })
+    : [];
+  const allowedTools = [...selectSafeOnlineTools(params.allTools), ...artifactTools];
   const toolMap = new Map<string, ToolDefinition<any>>(allowedTools.map((t) => [t.name, t]));
   const schemas: LLMToolSchema[] = allowedTools.map((t) => ({
     name: t.name,

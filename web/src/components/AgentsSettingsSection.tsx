@@ -261,7 +261,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
           <button
             type="button"
             onClick={() => setSelectedId(null)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>返回列表</span>
@@ -271,13 +271,13 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
             <button
               type="button"
               onClick={() => openOverrideModal(selectedAgent)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>调整模型</span>
             </button>
             {selectedAgent.builtIn ? (
-              <span className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[12px] text-zinc-500">
+              <span className="inline-flex items-center gap-1 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[12px] text-[var(--dc-muted)]">
                 <Lock className="h-3.5 w-3.5" /> 只读
               </span>
             ) : (
@@ -285,7 +285,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                 <button
                   type="button"
                   onClick={() => openEditModal(selectedAgent)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer whitespace-nowrap"
                 >
                   <Pencil className="h-3.5 w-3.5" /> 编辑
                 </button>
@@ -305,40 +305,40 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
         <div className="space-y-2">
           <div className="flex items-center gap-2.5">
             <span className={`h-2.5 w-2.5 rounded-full ${cs.dot}`} />
-            <h1 className="text-[22px] font-bold tracking-tight text-zinc-900">{selectedAgent.name}</h1>
+            <h1 className="text-[22px] font-bold tracking-tight text-[var(--dc-text)]">{selectedAgent.name}</h1>
           </div>
           <div className="flex items-center gap-1.5 text-[11.5px]">
-            <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-medium text-zinc-600">
+            <span className="rounded-md bg-[var(--dc-surface-2)] px-2 py-0.5 font-medium text-[var(--dc-text-2)]">
               {selectedAgent.source === "built-in" ? "内置" : selectedAgent.source === "project" ? "项目" : "用户"}
             </span>
             <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">已生效</span>
           </div>
-          <p className="text-[13.5px] leading-relaxed text-zinc-600">{selectedAgent.description}</p>
+          <p className="text-[13.5px] leading-relaxed text-[var(--dc-text-2)]">{selectedAgent.description}</p>
         </div>
 
         {/* Agent Profile Card */}
         <div className="space-y-2">
-          <div className="text-[13px] font-semibold text-zinc-900">Agent 档案</div>
-          <div className="divide-y divide-zinc-100 rounded-2xl border border-zinc-200 bg-white shadow-2xs">
+          <div className="text-[13px] font-semibold text-[var(--dc-text)]">Agent 档案</div>
+          <div className="divide-y divide-[var(--dc-border)] rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-2xs">
             <div className="flex items-center justify-between px-4 py-3.5 text-[13px]">
-              <span className="font-medium text-zinc-800">配置模型</span>
-              <span className="font-mono text-[12.5px] text-zinc-500">
+              <span className="font-medium text-[var(--dc-text)]">配置模型</span>
+              <span className="font-mono text-[12.5px] text-[var(--dc-muted)]">
                 {selectedAgent.model === "inherit" ? "继承主 Agent" : selectedAgent.model}
               </span>
             </div>
             <div className="flex items-center justify-between px-4 py-3.5 text-[13px]">
               <div>
-                <div className="font-medium text-zinc-800">配置的思考强度</div>
-                <div className="text-[11.5px] text-zinc-400">如果所选模型不支持，运行时可能降低或忽略此配置。</div>
+                <div className="font-medium text-[var(--dc-text)]">配置的思考强度</div>
+                <div className="text-[11.5px] text-[var(--dc-subtle)]">如果所选模型不支持，运行时可能降低或忽略此配置。</div>
               </div>
-              <span className="text-[12.5px] text-zinc-500">
+              <span className="text-[12.5px] text-[var(--dc-muted)]">
                 {EFFORT_LABELS[selectedAgent.reasoningEffort || "inherit"]}
               </span>
             </div>
             <div className="px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between text-[13px]">
-                <span className="font-medium text-zinc-800">工具权限</span>
-                <span className="text-[12px] text-zinc-500">
+                <span className="font-medium text-[var(--dc-text)]">工具权限</span>
+                <span className="text-[12px] text-[var(--dc-muted)]">
                   {isAllTools ? "全部工具" : `${selectedAgent.tools.length} 个工具`}
                 </span>
               </div>
@@ -346,7 +346,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                 {(isAllTools ? ["*"] : selectedAgent.tools).map((t) => (
                   <span
                     key={t}
-                    className="rounded-md border border-zinc-200 bg-[#FAFAFA] px-2 py-0.5 font-mono text-[11.5px] text-zinc-700"
+                    className="rounded-md border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-0.5 font-mono text-[11.5px] text-[var(--dc-text-2)]"
                   >
                     {t}
                   </span>
@@ -354,7 +354,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
               </div>
               {selectedAgent.disallowedTools && selectedAgent.disallowedTools.length > 0 && (
                 <div className="pt-1.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11.5px] text-zinc-400">禁止工具:</span>
+                  <span className="text-[11.5px] text-[var(--dc-subtle)]">禁止工具:</span>
                   {selectedAgent.disallowedTools.map((t) => (
                     <span
                       key={t}
@@ -372,14 +372,14 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
         {/* System Prompt Card */}
         <div className="space-y-2">
           <div>
-            <div className="text-[13px] font-semibold text-zinc-900">系统提示词</div>
-            <div className="text-[12px] text-zinc-400">阅读当前 system prompt，并确认这个 Agent 的职责范围。</div>
+            <div className="text-[13px] font-semibold text-[var(--dc-text)]">系统提示词</div>
+            <div className="text-[12px] text-[var(--dc-subtle)]">阅读当前 system prompt，并确认这个 Agent 的职责范围。</div>
           </div>
-          <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xs">
-            <div className="border-b border-zinc-100 bg-[#FAFAFA] px-4 py-2 font-mono text-[11.5px] text-zinc-400">
+          <div className="overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-2xs">
+            <div className="border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-4 py-2 font-mono text-[11.5px] text-[var(--dc-subtle)]">
               {selectedAgent.source}
             </div>
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words px-5 py-4 text-[13px] leading-relaxed text-zinc-800 font-sans">
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words px-5 py-4 text-[13px] leading-relaxed text-[var(--dc-text)] font-sans">
               {selectedAgent.systemPrompt}
             </pre>
           </div>
@@ -388,14 +388,14 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
         {/* Adjust Model Dialog */}
         <Dialog open={overrideModalOpen} onOpenChange={setOverrideModalOpen}>
           <DialogContent className="max-w-md p-0 overflow-hidden">
-            <div className="border-b border-zinc-100 px-5 py-4">
-              <DialogTitle className="text-[16px] font-semibold text-zinc-900">
+            <div className="border-b border-[var(--dc-border)] px-5 py-4">
+              <DialogTitle className="text-[16px] font-semibold text-[var(--dc-text)]">
                 调整模型 · {selectedAgent.name}
               </DialogTitle>
             </div>
             <div className="space-y-4 px-5 py-4">
               <div>
-                <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">运行模型</label>
+                <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--dc-text-2)]">运行模型</label>
                 <Dropdown
                   value={overrideModel}
                   options={modelOptions}
@@ -405,7 +405,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">思考强度</label>
+                <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--dc-text-2)]">思考强度</label>
                 <Dropdown
                   value={overrideEffort}
                   options={effortOptions}
@@ -414,11 +414,11 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2 border-t border-zinc-100 bg-[#FAFAFA] px-5 py-3">
+            <div className="flex justify-end gap-2 border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-5 py-3">
               <button
                 type="button"
                 onClick={() => setOverrideModalOpen(false)}
-                className="rounded-xl border border-zinc-200 bg-white px-4 py-1.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-1.5 text-[13px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
               >
                 取消
               </button>
@@ -426,7 +426,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                 type="button"
                 disabled={saving}
                 onClick={() => void saveOverride()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-1.5 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--dc-accent)] px-4 py-1.5 text-[13px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>保存</span>
@@ -450,7 +450,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--dc-accent)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 cursor-pointer whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>创建 Agent</span>
@@ -467,30 +467,30 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
         ].map((stat) => (
           <div
             key={stat.label}
-            className="rounded-2xl border border-zinc-200/90 bg-white px-4 py-3.5 shadow-2xs"
+            className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3.5 shadow-2xs"
           >
-            <div className="text-[12px] text-zinc-500">{stat.label}</div>
-            <div className="mt-1 text-[24px] font-bold tracking-tight text-zinc-900">{stat.value}</div>
+            <div className="text-[12px] text-[var(--dc-muted)]">{stat.label}</div>
+            <div className="mt-1 text-[24px] font-bold tracking-tight text-[var(--dc-text)]">{stat.value}</div>
           </div>
         ))}
       </div>
 
       {/* Grouped Agent Lists */}
       {loading ? (
-        <div className="flex items-center justify-center py-12 text-[13px] text-zinc-400">
+        <div className="flex items-center justify-center py-12 text-[13px] text-[var(--dc-subtle)]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载中...
         </div>
       ) : (
         <div className="space-y-5">
           {groups.map((grp) => (
             <div key={grp.key} className="space-y-2">
-              <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-500">
+              <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--dc-muted)]">
                 <Box className="h-3.5 w-3.5" />
                 <span>{grp.label}</span>
-                <span className="font-mono text-zinc-400">{grp.items.length}</span>
+                <span className="font-mono text-[var(--dc-subtle)]">{grp.items.length}</span>
               </div>
 
-              <div className="divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xs">
+              <div className="divide-y divide-[var(--dc-border)] overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-2xs">
                 {grp.items.map((a) => {
                   const cs = COLOR_STYLES[a.color || "default"] ?? COLOR_STYLES.default;
                   const isAllTools = !a.tools || a.tools.includes("*");
@@ -499,7 +499,7 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                       key={`${a.source}:${a.id}`}
                       type="button"
                       onClick={() => setSelectedId(a.id)}
-                      className="flex w-full items-start gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-[#FAFAFA] cursor-pointer"
+                      className="flex w-full items-start gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-[var(--dc-surface-2)] cursor-pointer"
                     >
                       <div
                         className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${cs.iconBg} ${cs.iconText}`}
@@ -508,18 +508,18 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[14px] font-semibold text-zinc-900">{a.name}</span>
-                          <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600">
+                          <span className="text-[14px] font-semibold text-[var(--dc-text)]">{a.name}</span>
+                          <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-text-2)]">
                             {a.model || "inherit"}
                           </span>
                           <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
                             已生效
                           </span>
                         </div>
-                        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">
+                        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--dc-muted)]">
                           {a.description || "自定义专业子代理角色"}
                         </p>
-                        <div className="mt-1.5 flex items-center gap-2.5 text-[11.5px] text-zinc-400">
+                        <div className="mt-1.5 flex items-center gap-2.5 text-[11.5px] text-[var(--dc-subtle)]">
                           <span>{isAllTools ? "未限制工具" : `${a.tools.length} 个工具`}</span>
                           <span className="font-mono">{a.source}</span>
                         </div>

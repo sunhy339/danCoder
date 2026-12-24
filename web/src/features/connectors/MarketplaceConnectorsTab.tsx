@@ -39,11 +39,11 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
 }) => (
           <>
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="inline-flex rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12px]">
+              <div className="inline-flex rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[12px]">
                 <button
                   onClick={() => setConnSource("hosted")}
                   className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
-                    connSource === "hosted" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                    connSource === "hosted" ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs" : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
                   }`}
                 >
                   云端连接器
@@ -51,7 +51,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                 <button
                   onClick={() => setConnSource("featured")}
                   className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
-                    connSource === "featured" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                    connSource === "featured" ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs" : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
                   }`}
                 >
                   本地预设
@@ -59,25 +59,25 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                 <button
                   onClick={() => setConnSource("registry")}
                   className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
-                    connSource === "registry" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                    connSource === "registry" ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs" : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
                   }`}
                 >
                   <Globe className="h-3.5 w-3.5 text-blue-600" />
                   <span>官方 MCP Registry</span>
                 </button>
               </div>
-              <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
-                <Search className="h-4 w-4 text-zinc-400" />
+              <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
+                <Search className="h-4 w-4 text-[var(--dc-subtle)]" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={connSource === "registry" ? "实时搜索官方 MCP Registry..." : "搜索精选连接器..."}
-                  className="w-full bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
+                  className="w-full bg-transparent text-[13px] text-[var(--dc-text)] placeholder-zinc-400 outline-none"
                 />
               </div>
               <button
                 onClick={() => setMcpModal({ name: "", target: "" })}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>自定义 MCP</span>
@@ -99,8 +99,8 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                       onClick={() => setConnCat(cat)}
                       className={`rounded-lg px-3 py-1 text-[12.5px] transition-colors cursor-pointer ${
                         connCat === cat
-                          ? "bg-zinc-900 font-medium text-white"
-                          : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
+                          ? "bg-[var(--dc-accent)] font-medium text-[var(--dc-accent-fg)]"
+                          : "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)] hover:bg-zinc-200/70 hover:text-[var(--dc-text)]"
                       }`}
                     >
                       {cat}
@@ -130,7 +130,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                       <div
                         key={c.id}
                         onClick={openDetail}
-                        className="group flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
+                        className="group flex flex-col justify-between rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4 transition-all hover:border-[var(--dc-border-strong)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex min-w-0 items-start gap-3">
@@ -141,14 +141,14 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                             </span>
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-[14.5px] font-semibold text-zinc-900">{c.name}</span>
+                                <span className="truncate text-[14.5px] font-semibold text-[var(--dc-text)]">{c.name}</span>
                                 {added && (
                                   <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
                                     已添加
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{c.desc}</p>
+                              <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--dc-muted)]">{c.desc}</p>
                             </div>
                           </div>
                           <button
@@ -157,7 +157,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                               openDetail();
                             }}
                             title={`查看并添加 ${c.name}`}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-muted)] hover:border-[var(--dc-border-strong)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                           >
                             {added ? <Check className="h-4 w-4 text-emerald-600" /> : <Plus className="h-4 w-4" />}
                           </button>
@@ -184,21 +184,21 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                         onClick={() => setRegistryType(opt.id)}
                         className={`rounded-lg px-3 py-1 text-[12px] transition-colors cursor-pointer ${
                           registryType === opt.id
-                            ? "bg-zinc-900 font-medium text-white"
-                            : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
+                            ? "bg-[var(--dc-accent)] font-medium text-[var(--dc-accent-fg)]"
+                            : "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)] hover:bg-zinc-200/70 hover:text-[var(--dc-text)]"
                         }`}
                       >
                         {opt.label}
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center gap-2 text-[12px] text-zinc-500">
+                  <div className="flex items-center gap-2 text-[12px] text-[var(--dc-muted)]">
                     <span>第 {registryPage} 页 · 当前 {remoteMcps.length} 项</span>
                     <button
                       type="button"
                       onClick={() => setRegistryRefreshTick((n) => n + 1)}
                       disabled={remoteLoading}
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] disabled:opacity-50 cursor-pointer"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${remoteLoading ? "animate-spin" : ""}`} />
                       <span>刷新</span>
@@ -208,7 +208,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                         type="button"
                         onClick={() => void loadMoreMcps(true)}
                         disabled={loadingMore || remoteLoading}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] disabled:opacity-50 cursor-pointer"
                       >
                         <span>换一批 →</span>
                       </button>
@@ -221,11 +221,11 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                   </div>
                 )}
                 {remoteLoading ? (
-                  <div className="flex items-center justify-center py-16 text-[13px] text-zinc-400">
+                  <div className="flex items-center justify-center py-16 text-[13px] text-[var(--dc-subtle)]">
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在检索官方 MCP Registry...
                   </div>
                 ) : remoteMcps.length === 0 ? (
-                  <div className="py-16 text-center text-[13px] text-zinc-400">未找到匹配的在线 MCP 服务</div>
+                  <div className="py-16 text-center text-[13px] text-[var(--dc-subtle)]">未找到匹配的在线 MCP 服务</div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
                     {remoteMcps.map((m) => {
@@ -234,23 +234,23 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                       return (
                         <div
                           key={m.id + m.target}
-                          className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                          className="flex flex-col justify-between rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4 transition-all hover:border-[var(--dc-border-strong)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</span>
+                                <span className="truncate text-[14px] font-semibold text-[var(--dc-text)]">{m.name}</span>
                                 <span
                                   className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                                     isRemote
                                       ? "bg-blue-50 text-blue-700"
-                                      : "bg-zinc-100 text-zinc-600"
+                                      : "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)]"
                                   }`}
                                 >
                                   {isRemote ? "云端远程" : "本地包"}
                                 </span>
                                 {m.version && (
-                                  <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                                  <span className="shrink-0 rounded bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--dc-muted)]">
                                     v{m.version}
                                   </span>
                                 )}
@@ -260,7 +260,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{m.desc}</p>
+                              <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--dc-muted)]">{m.desc}</p>
                             </div>
                             <button
                               onClick={() =>
@@ -274,12 +274,12 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                                 })
                               }
                               title={`一键安装 ${m.name}`}
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-muted)] hover:border-[var(--dc-border-strong)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
                             >
                               {added ? <Check className="h-4 w-4 text-emerald-600" /> : <Plus className="h-4 w-4" />}
                             </button>
                           </div>
-                          <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+                          <div className="mt-3 truncate rounded-lg bg-[var(--dc-surface-2)] px-2.5 py-1 font-mono text-[11px] text-[var(--dc-subtle)]">
                             {m.target}
                           </div>
                         </div>
@@ -293,7 +293,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                       type="button"
                       onClick={() => void loadMoreMcps(false)}
                       disabled={loadingMore}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-4 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-2 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] disabled:opacity-50 cursor-pointer"
                     >
                       {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       <span>{loadingMore ? "正在加载下一页..." : `加载更多 MCP 服务（已加载 ${remoteMcps.length} 项）`}</span>
@@ -302,7 +302,7 @@ export const MarketplaceConnectorsTab: React.FC<MarketplaceConnectorsTabProps> =
                       type="button"
                       onClick={() => void loadMoreMcps(true)}
                       disabled={loadingMore}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50 px-3.5 py-2 text-[12.5px] font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] disabled:opacity-50 cursor-pointer"
                     >
                       <span>换一批（下一页）→</span>
                     </button>

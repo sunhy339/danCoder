@@ -19,7 +19,9 @@ import {
   type ImBotCallbacks,
   type ImBotConfig,
   type ImLogEntry,
+  type ImOutboundAttachment,
 } from "./imBotHelpers.js";
+import { sendFeishuOutboundAttachments, type FeishuMediaClientLike } from "./imFeishuMedia.js";
 
 export interface FeishuChannelHost {
   getConfig(): ImBotConfig["feishuApp"];
@@ -33,7 +35,12 @@ export interface FeishuChannelHost {
     text: string,
     channel: "feishu",
     sendReply: (msg: string) => Promise<void>,
-    extraHint?: { chatKey?: string; images?: ImageAttachment[]; onAgentProgress?: (stage: string) => void },
+    extraHint?: {
+      chatKey?: string;
+      images?: ImageAttachment[];
+      onAgentProgress?: (stage: string) => void;
+      onAttachment?: (attachment: ImOutboundAttachment) => void;
+    },
   ): Promise<boolean>;
   pushLog(channel: ImLogEntry["channel"], direction: ImLogEntry["direction"], summary: string): void;
   markAutoStarted(): void;
@@ -252,26 +259,50 @@ export class ImFeishuChannel {
               if (isAgentCmd) {
                 progressId = await replyCard(msgId, buildFeishuProgressCard({ stage: "已接收任务，正在启动执行...", isAgent: true }), "⏳ 正在执行任务...");
               }
+              const agentAttachments: ImOutboundAttachment[] = [];
               const handled = await this.host.handleCommonImCommand(text, "feishu", (reply) => sendFinal(reply, text), {
                 chatKey,
                 images,
                 onAgentProgress: (stage) => pushProgress(stage),
+                onAttachment: (att) => agentAttachments.push(att),
               });
-              if (handled) return;
+              if (handled) {
+                if (agentAttachments.length > 0) {
+                  await sendFeishuOutboundAttachments(client as unknown as FeishuMediaClientLike, {
+                    replyToMessageId: msgId,
+                    chatId,
+                    attachments: agentAttachments,
+                    pushLog: (ch, dir, s) => this.host.pushLog(ch, dir, s),
+                    onUploadWarning: (w) => replyText(msgId, w),
+                  });
+                }
+                return;
+              }
 
               const runChatTurn = async (promptText: string) => {
                 try {
                   progressId = await replyCard(msgId, buildFeishuProgressCard({ stage: images ? "正在解析图片并思考..." : "正在思考..." }), "⏳ 正在思考...");
                   const history = this.host.chatMemory.getHistory(chatKey);
+                  const outboundAttachments: ImOutboundAttachment[] = [];
                   const reply = await this.host.callbacks.runPromptAndGetReply(promptText, {
                     history,
                     images,
                     onProgress: (stage) => pushProgress(stage),
                     onTextDelta: (acc) => pushProgress("正在生成回复...", acc),
+                    onAttachment: (att) => outboundAttachments.push(att),
                   });
                   this.host.chatMemory.recordTurn(chatKey, promptText, reply);
                   await sendFinal(reply, "");
-                  this.host.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
+                  if (outboundAttachments.length > 0) {
+                    await sendFeishuOutboundAttachments(client as unknown as FeishuMediaClientLike, {
+                      replyToMessageId: msgId,
+                      chatId,
+                      attachments: outboundAttachments,
+                      pushLog: (ch, dir, s) => this.host.pushLog(ch, dir, s),
+                      onUploadWarning: (w) => replyText(msgId, w),
+                    });
+                  }
+                  this.host.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字${outboundAttachments.length > 0 ? ` · ${outboundAttachments.length} 附件` : ""})`);
                 } catch (err) {
                   const errMsg = (err as Error).message || String(err);
                   this.host.pushLog("feishu", "error", `回复失败: ${errMsg}`);

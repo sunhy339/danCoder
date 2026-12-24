@@ -1,4 +1,6 @@
-import { useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface UsePortalPopoverOptions {
   open: boolean;
@@ -29,7 +31,7 @@ export function usePortalPopover({
 }: UsePortalPopoverOptions): PortalPopoverPosition | null {
   const [pos, setPos] = useState<PortalPopoverPosition | null>(null);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!open || typeof window === "undefined") {
       setPos(null);
       return;

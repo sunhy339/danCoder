@@ -277,8 +277,8 @@ export const HostedConnectorsView: React.FC<{
               onClick={() => setRegion(r)}
               className={`rounded-lg px-2.5 py-1 text-[12px] transition-all cursor-pointer ${
                 region === r
-                  ? "bg-zinc-900 font-medium text-white"
-                  : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                  ? "bg-[var(--dc-accent)] font-medium text-[var(--dc-accent-fg)]"
+                  : "border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
               }`}
             >
               {r === "all" ? "全部地区" : r === "china" ? "国内服务" : "国际服务"}
@@ -289,8 +289,8 @@ export const HostedConnectorsView: React.FC<{
             onClick={() => setOnlyConnected((v) => !v)}
             className={`rounded-lg px-2.5 py-1 text-[12px] transition-all cursor-pointer ${
               onlyConnected
-                ? "border border-emerald-300 bg-emerald-50 font-medium text-emerald-700"
-                : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                ? "border border-[var(--dc-ok-border)] bg-[var(--dc-ok-soft)] font-medium text-[var(--dc-ok-ink)]"
+                : "border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
             }`}
           >
             仅看已连接 ({items.filter((i) => i.enabled).length})
@@ -305,8 +305,8 @@ export const HostedConnectorsView: React.FC<{
               onClick={() => setCategory(k)}
               className={`rounded-md px-2 py-0.5 text-[11.5px] transition-colors cursor-pointer ${
                 category === k
-                  ? "bg-zinc-200/90 font-medium text-zinc-900"
-                  : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
+                  ? "bg-[var(--dc-active)] font-medium text-[var(--dc-text)]"
+                  : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
               }`}
             >
               {label}

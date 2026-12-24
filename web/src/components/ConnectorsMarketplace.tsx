@@ -304,10 +304,10 @@ export const ConnectorsMarketplace: React.FC<{
   }
 
   return (
-    <div className="flex-1 overflow-y-auto bg-white px-8 py-7 relative">
+    <div className="flex-1 overflow-y-auto bg-[var(--dc-surface)] px-8 py-7 relative">
       {detailLoading && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/60 backdrop-blur-[1px]">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E5E5] bg-white px-4 py-2.5 text-[13px] font-medium text-[#222] shadow-lg">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--dc-surface)] backdrop-blur-[1px]">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E5E5] bg-[var(--dc-surface)] px-4 py-2.5 text-[13px] font-medium text-[#222] shadow-lg">
             <Loader2 className="w-4 h-4 animate-spin text-[#111]" />
             <span>正在加载技能详情与安全报告...</span>
           </div>
@@ -317,8 +317,8 @@ export const ConnectorsMarketplace: React.FC<{
         {/* Top Marketplace Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-[21px] font-semibold tracking-tight text-zinc-900">技能·连接器</h1>
-            <p className="mt-1 text-[13px] text-zinc-500">
+            <h1 className="text-[21px] font-semibold tracking-tight text-[var(--dc-text)]">技能·连接器</h1>
+            <p className="mt-1 text-[13px] text-[var(--dc-muted)]">
               {tab === "connectors"
                 ? "连接常用开发、检索与协作服务（MCP），一键写入本地配置。"
                 : tab === "skills"
@@ -328,7 +328,7 @@ export const ConnectorsMarketplace: React.FC<{
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12.5px]">
+            <div className="inline-flex rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[12.5px]">
               <button
                 onClick={() => {
                   setTab("connectors");
@@ -336,8 +336,8 @@ export const ConnectorsMarketplace: React.FC<{
                 }}
                 className={`rounded-lg px-3.5 py-1.5 transition-all cursor-pointer ${
                   tab === "connectors"
-                    ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                    : "text-zinc-500 hover:text-zinc-800"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+                    : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
                 }`}
               >
                 连接器
@@ -349,8 +349,8 @@ export const ConnectorsMarketplace: React.FC<{
                 }}
                 className={`rounded-lg px-3.5 py-1.5 transition-all cursor-pointer ${
                   tab === "skills"
-                    ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                    : "text-zinc-500 hover:text-zinc-800"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+                    : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
                 }`}
               >
                 技能
@@ -361,8 +361,8 @@ export const ConnectorsMarketplace: React.FC<{
               onClick={() => setTab("mine")}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-[12.5px] font-medium transition-all cursor-pointer ${
                 tab === "mine"
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200/90 bg-white text-zinc-700 hover:bg-zinc-50"
+                  ? "border-[var(--dc-border-strong)] bg-[var(--dc-accent)] text-[var(--dc-accent-fg)]"
+                  : "border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
               }`}
             >
               <Package className="h-3.5 w-3.5" />
@@ -370,7 +370,7 @@ export const ConnectorsMarketplace: React.FC<{
               {installedTotal > 0 && (
                 <span
                   className={`rounded-full px-1.5 py-0.2 font-mono text-[10.5px] ${
-                    tab === "mine" ? "bg-white/20 text-white" : "bg-zinc-100 text-zinc-600"
+                    tab === "mine" ? "bg-[var(--dc-surface)] text-white" : "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)]"
                   }`}
                 >
                   {installedTotal}
@@ -382,8 +382,8 @@ export const ConnectorsMarketplace: React.FC<{
               onClick={() => setTab("evolve")}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-[12.5px] font-medium transition-all cursor-pointer ${
                 tab === "evolve"
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200/90 bg-white text-zinc-700 hover:bg-zinc-50"
+                  ? "border-[var(--dc-border-strong)] bg-[var(--dc-accent)] text-[var(--dc-accent-fg)]"
+                  : "border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />

@@ -60,11 +60,11 @@ interface ObservabilitySummary {
 }
 
 const SOURCE_LABELS: Record<string, { label: string; badge: string }> = {
-  chat: { label: "主对话", badge: "bg-zinc-900 text-white" },
+  chat: { label: "主对话", badge: "bg-[var(--dc-accent)] text-[var(--dc-accent-fg)]" },
   workflow: { label: "工作流", badge: "bg-blue-100 text-blue-800" },
   spatial: { label: "空间画布", badge: "bg-emerald-100 text-emerald-800" },
   subagent: { label: "子 Agent", badge: "bg-violet-100 text-violet-800" },
-  aux: { label: "后台辅助", badge: "bg-zinc-200 text-zinc-700" },
+  aux: { label: "后台辅助", badge: "bg-zinc-200 text-[var(--dc-text-2)]" },
 };
 
 function fmtTok(n: number): string {
@@ -103,8 +103,8 @@ export const ObservabilityPanel: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[13px] font-semibold text-zinc-800">
-          <Activity className="h-4 w-4 text-zinc-600" />
+        <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dc-text)]">
+          <Activity className="h-4 w-4 text-[var(--dc-text-2)]" />
           <span>
             {experimentalWorkflows
               ? "全链路可观测性监控（主对话 · 工作流 · 空间画布）"
@@ -119,8 +119,8 @@ export const ObservabilityPanel: React.FC = () => {
               onClick={() => setDays(d)}
               className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
                 days === d
-                  ? "bg-zinc-900 text-white"
-                  : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                  ? "bg-[var(--dc-accent)] text-[var(--dc-accent-fg)]"
+                  : "border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
               }`}
             >
               近 {d} 天
@@ -130,7 +130,7 @@ export const ObservabilityPanel: React.FC = () => {
             type="button"
             onClick={() => load(days)}
             disabled={loading}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-600 hover:bg-zinc-50 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
             刷新
@@ -145,21 +145,21 @@ export const ObservabilityPanel: React.FC = () => {
             className={`rounded-2xl border p-4 ${
               data.today.budgetExceeded
                 ? "border-red-200 bg-red-50/60"
-                : "border-zinc-200 bg-[#FAFAFA]"
+                : "border-[var(--dc-border)] bg-[var(--dc-surface-2)]"
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-              <div className="flex items-center gap-2 font-medium text-zinc-800">
+              <div className="flex items-center gap-2 font-medium text-[var(--dc-text)]">
                 {data.today.budgetExceeded && <AlertTriangle className="h-4 w-4 text-red-600" />}
                 <span>今日消耗 ({data.today.date})</span>
-                <span className="font-mono text-zinc-500">
+                <span className="font-mono text-[var(--dc-muted)]">
                   {data.today.calls} 次调用 · {fmtTok(data.today.totalTokens)} tokens
                 </span>
               </div>
-              <div className="font-mono font-semibold text-zinc-900">
+              <div className="font-mono font-semibold text-[var(--dc-text)]">
                 ${data.today.costUsd.toFixed(4)}
                 {data.today.budgetUsd > 0 && (
-                  <span className="ml-1.5 text-[11px] font-normal text-zinc-500">
+                  <span className="ml-1.5 text-[11px] font-normal text-[var(--dc-muted)]">
                     / 预算 ${data.today.budgetUsd.toFixed(2)} ({data.today.budgetPct}%)
                   </span>
                 )}
@@ -194,32 +194,32 @@ export const ObservabilityPanel: React.FC = () => {
                 `${data.totals.toolCalls} 次工具 (${data.totals.toolErrors} 错)`,
               ],
             ].map(([label, val, sub]) => (
-              <div key={label} className="rounded-2xl border border-zinc-200 bg-white p-3.5">
-                <div className="text-[11px] text-zinc-400">{label}</div>
-                <div className="mt-1 font-mono text-[16px] font-bold text-zinc-900">{val}</div>
-                <div className="mt-0.5 text-[10.5px] text-zinc-500">{sub}</div>
+              <div key={label} className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-3.5">
+                <div className="text-[11px] text-[var(--dc-subtle)]">{label}</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-[var(--dc-text)]">{val}</div>
+                <div className="mt-0.5 text-[10.5px] text-[var(--dc-muted)]">{sub}</div>
               </div>
             ))}
           </div>
 
           {/* By Source Breakdown */}
           {data.bySource.length > 0 && (
-            <div className="rounded-2xl border border-zinc-200 bg-white p-4">
-              <div className="mb-2.5 text-[12px] font-semibold text-zinc-800">按执行来源分布</div>
+            <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4">
+              <div className="mb-2.5 text-[12px] font-semibold text-[var(--dc-text)]">按执行来源分布</div>
               <div className="flex flex-wrap gap-2.5">
                 {data.bySource.map((s) => {
-                  const meta = SOURCE_LABELS[s.source] ?? { label: s.source, badge: "bg-zinc-100 text-zinc-700" };
+                  const meta = SOURCE_LABELS[s.source] ?? { label: s.source, badge: "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)]" };
                   return (
                     <div
                       key={s.source}
-                      className="flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2 text-[11.5px]"
+                      className="flex items-center gap-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2 text-[11.5px]"
                     >
                       <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${meta.badge}`}>
                         {meta.label}
                       </span>
-                      <span className="font-mono font-semibold text-zinc-900">{fmtTok(s.totalTokens)}</span>
-                      <span className="font-mono text-zinc-500">${s.costUsd.toFixed(4)}</span>
-                      <span className="text-[10.5px] text-zinc-400">({s.calls}次)</span>
+                      <span className="font-mono font-semibold text-[var(--dc-text)]">{fmtTok(s.totalTokens)}</span>
+                      <span className="font-mono text-[var(--dc-muted)]">${s.costUsd.toFixed(4)}</span>
+                      <span className="text-[10.5px] text-[var(--dc-subtle)]">({s.calls}次)</span>
                     </div>
                   );
                 })}
@@ -229,13 +229,13 @@ export const ObservabilityPanel: React.FC = () => {
 
           {/* By Model Table */}
           {data.byModel.length > 0 && (
-            <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white">
-              <div className="border-b border-zinc-100 px-4 py-2.5 text-[12px] font-semibold text-zinc-800">
+            <div className="overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)]">
+              <div className="border-b border-[var(--dc-border)] px-4 py-2.5 text-[12px] font-semibold text-[var(--dc-text)]">
                 按模型消耗与延迟排行
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[11.5px]">
-                  <thead className="bg-zinc-50 text-[10.5px] text-zinc-400">
+                  <thead className="bg-[var(--dc-surface-2)] text-[10.5px] text-[var(--dc-subtle)]">
                     <tr>
                       <th className="px-4 py-2 font-medium">模型</th>
                       <th className="px-3 py-2 font-medium">调用</th>
@@ -245,18 +245,18 @@ export const ObservabilityPanel: React.FC = () => {
                       <th className="px-4 py-2 text-right font-medium">费用</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100 font-mono">
+                  <tbody className="divide-y divide-[var(--dc-border)] font-mono">
                     {data.byModel.map((m) => (
-                      <tr key={`${m.provider}-${m.model}`} className="hover:bg-zinc-50/70">
-                        <td className="px-4 py-2 font-sans font-medium text-zinc-800">
+                      <tr key={`${m.provider}-${m.model}`} className="hover:bg-[var(--dc-hover)]">
+                        <td className="px-4 py-2 font-sans font-medium text-[var(--dc-text)]">
                           {m.model}
-                          <span className="ml-1.5 text-[10px] text-zinc-400">{m.provider}</span>
+                          <span className="ml-1.5 text-[10px] text-[var(--dc-subtle)]">{m.provider}</span>
                         </td>
-                        <td className="px-3 py-2 text-zinc-600">{m.calls}</td>
-                        <td className="px-3 py-2 text-zinc-800">{fmtTok(m.totalTokens)}</td>
+                        <td className="px-3 py-2 text-[var(--dc-text-2)]">{m.calls}</td>
+                        <td className="px-3 py-2 text-[var(--dc-text)]">{fmtTok(m.totalTokens)}</td>
                         <td className="px-3 py-2 text-emerald-700">{m.cacheHitRate}%</td>
-                        <td className="px-3 py-2 text-zinc-600">{fmtMs(m.avgTtftMs)}</td>
-                        <td className="px-4 py-2 text-right text-zinc-900">${m.costUsd.toFixed(4)}</td>
+                        <td className="px-3 py-2 text-[var(--dc-text-2)]">{fmtMs(m.avgTtftMs)}</td>
+                        <td className="px-4 py-2 text-right text-[var(--dc-text)]">${m.costUsd.toFixed(4)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -267,13 +267,13 @@ export const ObservabilityPanel: React.FC = () => {
 
           {/* Recent Calls Table */}
           {data.recent.length > 0 && (
-            <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white">
-              <div className="border-b border-zinc-100 px-4 py-2.5 text-[12px] font-semibold text-zinc-800">
+            <div className="overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)]">
+              <div className="border-b border-[var(--dc-border)] px-4 py-2.5 text-[12px] font-semibold text-[var(--dc-text)]">
                 最近调用明细（最新 15 条）
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[11px]">
-                  <thead className="bg-zinc-50 text-[10px] text-zinc-400">
+                  <thead className="bg-[var(--dc-surface-2)] text-[10px] text-[var(--dc-subtle)]">
                     <tr>
                       <th className="px-4 py-2 font-medium">时间</th>
                       <th className="px-3 py-2 font-medium">来源</th>
@@ -284,12 +284,12 @@ export const ObservabilityPanel: React.FC = () => {
                       <th className="px-4 py-2 text-right font-medium">费用</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100 font-mono">
+                  <tbody className="divide-y divide-[var(--dc-border)] font-mono">
                     {data.recent.slice(0, 15).map((r, idx) => {
-                      const meta = SOURCE_LABELS[r.source] ?? { label: r.source, badge: "bg-zinc-100 text-zinc-700" };
+                      const meta = SOURCE_LABELS[r.source] ?? { label: r.source, badge: "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)]" };
                       return (
-                        <tr key={`${r.ts}-${idx}`} className="hover:bg-zinc-50/70">
-                          <td className="px-4 py-1.5 text-zinc-400">
+                        <tr key={`${r.ts}-${idx}`} className="hover:bg-[var(--dc-hover)]">
+                          <td className="px-4 py-1.5 text-[var(--dc-subtle)]">
                             {new Date(r.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
                           </td>
                           <td className="px-3 py-1.5 font-sans">
@@ -297,14 +297,14 @@ export const ObservabilityPanel: React.FC = () => {
                               {meta.label}
                             </span>
                           </td>
-                          <td className="px-3 py-1.5 font-sans text-zinc-800">
+                          <td className="px-3 py-1.5 font-sans text-[var(--dc-text)]">
                             {r.nodeName ? `${r.nodeName} · ` : ""}
-                            <span className="font-mono text-zinc-500">{r.model}</span>
+                            <span className="font-mono text-[var(--dc-muted)]">{r.model}</span>
                           </td>
-                          <td className="px-3 py-1.5 text-zinc-800">{fmtTok(r.totalTokens)}</td>
-                          <td className="px-3 py-1.5 text-zinc-600">{fmtMs(r.ttftMs)}</td>
-                          <td className="px-3 py-1.5 text-zinc-600">{fmtMs(r.durationMs)}</td>
-                          <td className="px-4 py-1.5 text-right text-zinc-900">${r.costUsd.toFixed(4)}</td>
+                          <td className="px-3 py-1.5 text-[var(--dc-text)]">{fmtTok(r.totalTokens)}</td>
+                          <td className="px-3 py-1.5 text-[var(--dc-text-2)]">{fmtMs(r.ttftMs)}</td>
+                          <td className="px-3 py-1.5 text-[var(--dc-text-2)]">{fmtMs(r.durationMs)}</td>
+                          <td className="px-4 py-1.5 text-right text-[var(--dc-text)]">${r.costUsd.toFixed(4)}</td>
                         </tr>
                       );
                     })}
@@ -315,7 +315,7 @@ export const ObservabilityPanel: React.FC = () => {
           )}
 
           {data.totals.calls === 0 && (
-            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white p-6 text-center text-[12px] text-zinc-400">
+            <div className="rounded-2xl border border-dashed border-[var(--dc-border)] bg-[var(--dc-surface)] p-6 text-center text-[12px] text-[var(--dc-subtle)]">
               {experimentalWorkflows
                 ? "账本暂无记录，发起任意对话、工作流或空间画布任务后将实时采集 Token、TTFT 与费用数据。"
                 : "账本暂无记录，发起任意对话或子代理任务后将实时采集 Token、TTFT 与费用数据。"}

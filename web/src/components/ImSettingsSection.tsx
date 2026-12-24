@@ -198,7 +198,7 @@ export const ImSettingsSection: React.FC = () => {
             type="button"
             disabled={saving}
             onClick={() => void saveConfig(cfg, "已保存全部 IM 配置")}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--dc-accent)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>保存配置</span>
@@ -207,10 +207,10 @@ export const ImSettingsSection: React.FC = () => {
       />
 
       {/* Global Task Notification Switch */}
-      <div className="flex items-center justify-between gap-4 rounded-2xl border border-zinc-200 bg-[#FAFAFA] px-5 py-3.5">
+      <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-5 py-3.5">
         <div>
-          <div className="text-[13.5px] font-medium text-zinc-900">定时任务完成后自动推送</div>
-          <div className="text-[12px] text-zinc-500">
+          <div className="text-[13.5px] font-medium text-[var(--dc-text)]">定时任务完成后自动推送</div>
+          <div className="text-[12px] text-[var(--dc-muted)]">
             定时任务执行完毕后，自动将摘要推送到已启用的飞书 / 钉钉 / 企业微信群机器人
           </div>
         </div>
@@ -236,22 +236,22 @@ export const ImSettingsSection: React.FC = () => {
       </div>
 
       {/* 1. Telegram Bot (Two-way Long Polling) */}
-      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+      <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <MessageSquare className="h-4 w-4 text-blue-600 shrink-0" />
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-[14px] font-semibold text-zinc-900">Telegram 机器人（双向远程控制）</span>
+                <span className="text-[14px] font-semibold text-[var(--dc-text)]">Telegram 机器人（双向远程控制）</span>
                 {status.telegramRunning ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                     <CheckCircle2 className="h-3 w-3" /> @{status.telegramBotUsername} 运行中
                   </span>
                 ) : (
-                  <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[11px] text-zinc-500">未启动</span>
+                  <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[11px] text-[var(--dc-muted)]">未启动</span>
                 )}
               </div>
-              <div className="text-[12px] text-zinc-500">
+              <div className="text-[12px] text-[var(--dc-muted)]">
                 无需公网服务器，通过原生 Long-Polling 监听消息；支持 /status、/new、/stop 与直接发任务
               </div>
             </div>
@@ -286,7 +286,7 @@ export const ImSettingsSection: React.FC = () => {
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">Bot Token（从 @BotFather 获取）</label>
+            <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Bot Token（从 @BotFather 获取）</label>
             <div className="relative">
               <input
                 type={showTgToken ? "text" : "password"}
@@ -295,19 +295,19 @@ export const ImSettingsSection: React.FC = () => {
                   setCfg((p) => ({ ...p, telegram: { ...p.telegram, botToken: e.target.value } }))
                 }
                 placeholder="123456789:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 pr-9 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+                className="w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2 pr-9 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-text-2)]"
               />
               <button
                 type="button"
                 onClick={() => setShowTgToken((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--dc-subtle)] hover:text-[var(--dc-text)] cursor-pointer"
               >
                 {showTgToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+            <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">
               允许的 Chat ID 白名单（逗号分隔，留空不限）
             </label>
             <input
@@ -316,31 +316,31 @@ export const ImSettingsSection: React.FC = () => {
                 setCfg((p) => ({ ...p, telegram: { ...p.telegram, allowedChatIds: e.target.value } }))
               }
               placeholder="输入允许的用户 ID"
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+              className="w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-text-2)]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">HTTP 代理地址（国内网络推荐）</label>
+            <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">HTTP 代理地址（国内网络推荐）</label>
             <input
               value={cfg.telegram.proxyUrl}
               onChange={(e) =>
                 setCfg((p) => ({ ...p, telegram: { ...p.telegram, proxyUrl: e.target.value } }))
               }
               placeholder="http://127.0.0.1:7890"
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+              className="w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-text-2)]"
             />
           </div>
         </div>
 
         <div className="flex items-center justify-between pt-1 text-[12px]">
-          <label className="inline-flex items-center gap-2 text-zinc-600 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-[var(--dc-text-2)] cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.telegram.autoStart}
               onChange={(e) =>
                 setCfg((p) => ({ ...p, telegram: { ...p.telegram, autoStart: e.target.checked } }))
               }
-              className="rounded border-zinc-300"
+              className="rounded border-[var(--dc-border-strong)]"
             />
             <span>应用启动时自动连接 Telegram 机器人</span>
           </label>
@@ -356,22 +356,22 @@ export const ImSettingsSection: React.FC = () => {
       </div>
 
       {/* 1.5 Feishu / Lark Two-way WebSocket Bot */}
-      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+      <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <MessageSquare className="h-4 w-4 text-emerald-600 shrink-0" />
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-[14px] font-semibold text-zinc-900">飞书 / Lark 机器人（双向长连接）</span>
+                <span className="text-[14px] font-semibold text-[var(--dc-text)]">飞书 / Lark 机器人（双向长连接）</span>
                 {status.feishuBotRunning ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                     <CheckCircle2 className="h-3 w-3" /> 长连接在线
                   </span>
                 ) : (
-                  <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[11px] text-zinc-500">未启动</span>
+                  <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[11px] text-[var(--dc-muted)]">未启动</span>
                 )}
               </div>
-              <div className="text-[12px] text-zinc-500">
+              <div className="text-[12px] text-[var(--dc-muted)]">
                 使用飞书官方 WebSocket 长连接（无需公网域名），在手机飞书直接发消息驱动 DanCoder 并接收回复
               </div>
             </div>
@@ -391,7 +391,7 @@ export const ImSettingsSection: React.FC = () => {
                 type="button"
                 disabled={testingChannel === "feishu-bot" || !cfg.feishuApp.appId.trim() || !cfg.feishuApp.appSecret.trim()}
                 onClick={() => void testChannel("feishu-bot")}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--dc-accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-45 cursor-pointer whitespace-nowrap"
               >
                 {testingChannel === "feishu-bot" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -406,18 +406,18 @@ export const ImSettingsSection: React.FC = () => {
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">App ID（飞书开放平台应用凭证）</label>
+            <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">App ID（飞书开放平台应用凭证）</label>
             <input
               value={cfg.feishuApp.appId}
               onChange={(e) =>
                 setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, appId: e.target.value } }))
               }
               placeholder="cli_xxxxxxxxxxxxxxxx"
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+              className="w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-text-2)]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">App Secret</label>
+            <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">App Secret</label>
             <div className="relative">
               <input
                 type={showFeishuSecret ? "text" : "password"}
@@ -426,12 +426,12 @@ export const ImSettingsSection: React.FC = () => {
                   setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, appSecret: e.target.value } }))
                 }
                 placeholder="输入应用 App Secret"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 pr-9 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+                className="w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2 pr-9 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-text-2)]"
               />
               <button
                 type="button"
                 onClick={() => setShowFeishuSecret((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--dc-subtle)] hover:text-[var(--dc-text)] cursor-pointer"
               >
                 {showFeishuSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -441,7 +441,7 @@ export const ImSettingsSection: React.FC = () => {
 
         <div className="space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="block text-[12px] font-medium text-zinc-600">
+            <label className="block text-[12px] font-medium text-[var(--dc-text-2)]">
               飞书白名单（允许控制的 open_id / chat_id，逗号分隔）
             </label>
             {(() => {
@@ -475,24 +475,24 @@ export const ImSettingsSection: React.FC = () => {
               setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, allowedChatIds: e.target.value } }))
             }
             placeholder="填入 ou_... (个人 open_id) 或 oc_... (群/私聊 chat_id)，留空将按安全策略拒绝所有消息"
-            className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+            className="w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-text-2)]"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
           <div className="flex items-center gap-4">
-            <label className="inline-flex items-center gap-2 text-zinc-600 cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-[var(--dc-text-2)] cursor-pointer">
               <input
                 type="checkbox"
                 checked={cfg.feishuApp.autoStart}
                 onChange={(e) =>
                   setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, autoStart: e.target.checked } }))
                 }
-                className="rounded border-zinc-300"
+                className="rounded border-[var(--dc-border-strong)]"
               />
               <span>应用启动时自动连接</span>
             </label>
-            <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11px]">
+            <div className="inline-flex rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] p-0.5 text-[11px]">
               {(
                 [
                   { id: "feishu", label: "飞书 (国内)" },
@@ -504,7 +504,7 @@ export const ImSettingsSection: React.FC = () => {
                   type="button"
                   onClick={() => setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, domain: d.id } }))}
                   className={`rounded-md px-2 py-0.5 font-medium cursor-pointer ${
-                    cfg.feishuApp.domain === d.id ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                    cfg.feishuApp.domain === d.id ? "bg-[var(--dc-accent)] text-[var(--dc-accent-fg)]" : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
                   }`}
                 >
                   {d.label}
@@ -521,7 +521,7 @@ export const ImSettingsSection: React.FC = () => {
             </span>
           )}
         </div>
-        <p className="text-[11.5px] text-zinc-400">
+        <p className="text-[11.5px] text-[var(--dc-subtle)]">
           配置指引：在飞书开放平台开启「机器人」能力 → 事件与回调选择「使用长连接接收事件」→ 订阅 <code className="font-mono">im.message.receive_v1</code>，并在「回调配置」订阅 <code className="font-mono">card.action.trigger</code>（支持卡片按钮一键审批与切换项目），发布版本即可。
         </p>
       </div>
@@ -541,20 +541,20 @@ export const ImSettingsSection: React.FC = () => {
 
       {/* Recent Activity Logs */}
       {status.logs.length > 0 && (
-        <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-4 space-y-2">
-          <div className="text-[12.5px] font-semibold text-zinc-800">最近 IM 活动日志</div>
-          <div className="max-h-40 overflow-y-auto divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 bg-white">
+        <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-4 space-y-2">
+          <div className="text-[12.5px] font-semibold text-[var(--dc-text)]">最近 IM 活动日志</div>
+          <div className="max-h-40 overflow-y-auto divide-y divide-[var(--dc-border)] rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)]">
             {status.logs.slice(0, 15).map((log, i) => (
               <div key={`${log.time}-${i}`} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[11.5px]">
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-600">
+                  <span className="shrink-0 rounded bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--dc-text-2)]">
                     {log.channel}
                   </span>
-                  <span className={`truncate ${log.direction === "error" ? "text-rose-600" : "text-zinc-700"}`}>
+                  <span className={`truncate ${log.direction === "error" ? "text-rose-600" : "text-[var(--dc-text-2)]"}`}>
                     {log.summary}
                   </span>
                 </span>
-                <span className="shrink-0 font-mono text-[10.5px] text-zinc-400">
+                <span className="shrink-0 font-mono text-[10.5px] text-[var(--dc-subtle)]">
                   {new Date(log.time).toLocaleTimeString("zh-CN", { hour12: false })}
                 </span>
               </div>

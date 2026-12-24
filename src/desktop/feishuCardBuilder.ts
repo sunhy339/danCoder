@@ -80,7 +80,8 @@ export function buildFeishuHelpCard(): FeishuInteractiveCard {
     "- `/stop`　立即中断当前正在运行的任务",
     "",
     "**默认通用模式能力**",
-    "- 支持多轮对话、图片分析、联网搜索/抓取与在线 MCP 服务（不触碰本机文件）",
+    "- 支持多轮对话、看图分析、**直接生成并发送图片**、**生成并发送文件**（Markdown / CSV / JSON / HTML / 代码等）",
+    "- 支持联网搜索/抓取与在线 MCP 服务（不触碰本机项目文件）",
     "- 群聊中仅响应 `@机器人` 或斜杠指令，避免打扰群内对话",
   ].join("\n");
   return buildFeishuCard({

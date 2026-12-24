@@ -157,13 +157,13 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
   };
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--dc-surface)]">
       <div ref={canvasRef} className="relative flex-1 overflow-auto px-8 py-5 space-y-8">
         <TeamCanvasEdgesOverlay containerRef={canvasRef} snapshot={snapshot} />
 
         {/* Section 1: Formation Tree */}
         <section className="relative z-10">
-          <div className="mb-3 text-[11.5px] font-medium text-zinc-400">
+          <div className="mb-3 text-[11.5px] font-medium text-[var(--dc-subtle)]">
             1 · 编队 — 队长居中，成员在下
           </div>
 
@@ -176,7 +176,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
               className={`group flex flex-col items-center rounded-2xl border px-4 py-2 transition-all cursor-pointer ${
                 selectedAgentId === "team-lead"
                   ? "border-sky-300 bg-sky-50/30 shadow-xs ring-2 ring-sky-100"
-                  : "border-transparent bg-transparent hover:border-zinc-200 hover:bg-zinc-50/70"
+                  : "border-transparent bg-transparent hover:border-[var(--dc-border)] hover:bg-[var(--dc-hover)]"
               }`}
             >
               <AgentTeamAvatar
@@ -190,10 +190,10 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                 size="lg"
                 isLead
               />
-              <div className="mt-1 flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 shadow-2xs">
-                <span className="text-[12px] font-semibold text-zinc-900">team-lead</span>
+              <div className="mt-1 flex items-center gap-1.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-0.5 shadow-2xs">
+                <span className="text-[12px] font-semibold text-[var(--dc-text)]">team-lead</span>
                 {leadModel && (
-                  <span className="max-w-[90px] truncate rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                  <span className="max-w-[90px] truncate rounded bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--dc-muted)]">
                     {leadModel}
                   </span>
                 )}
@@ -201,7 +201,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                   长
                 </span>
               </div>
-              <div className="mt-1 text-[11px] text-zinc-400 tabular-nums">
+              <div className="mt-1 text-[11px] text-[var(--dc-subtle)] tabular-nums">
                 {stage.leadSubtitle} · 收{leadMsgStats.received}/发{leadMsgStats.sent}
               </div>
             </button>
@@ -230,28 +230,28 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                       className={`group flex w-48 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all cursor-pointer ${
                         selected
                           ? "border-sky-300 bg-sky-50/30 shadow-xs ring-2 ring-sky-100"
-                          : "border-transparent bg-transparent hover:border-zinc-200 hover:bg-zinc-50/70"
+                          : "border-transparent bg-transparent hover:border-[var(--dc-border)] hover:bg-[var(--dc-hover)]"
                       }`}
                     >
                       <AgentTeamAvatar member={m} size="lg" />
-                      <div className="mt-1.5 flex max-w-full items-center gap-1 rounded-full border border-zinc-200/90 bg-white px-2.5 py-0.5 shadow-2xs">
-                        <span className="truncate text-[12px] font-semibold text-zinc-900">
+                      <div className="mt-1.5 flex max-w-full items-center gap-1 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-0.5 shadow-2xs">
+                        <span className="truncate text-[12px] font-semibold text-[var(--dc-text)]">
                           {m.name}
                         </span>
                         {m.model && (
                           <span
                             title={m.model}
-                            className="max-w-[104px] truncate rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500"
+                            className="max-w-[104px] truncate rounded bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--dc-muted)]"
                           >
                             {m.model}
                           </span>
                         )}
                       </div>
-                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--dc-muted)]">
                         <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
                         <span>{st.label}</span>
                         {(sentCount > 0 || recvCount > 0) && (
-                          <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                          <span className="font-mono text-[10px] text-[var(--dc-subtle)] tabular-nums">
                             · 收{recvCount}/发{sentCount}
                           </span>
                         )}
@@ -288,7 +288,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
         {/* Section 2: Shared Task Board layered left -> right by dependency */}
         <section className="relative z-10">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11.5px] font-medium text-zinc-400">
+            <div className="text-[11.5px] font-medium text-[var(--dc-subtle)]">
               2 · 共享任务列表 — 按依赖分层，左 → 右
             </div>
             {isLive && (
@@ -304,13 +304,13 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                     }
                   }}
                   placeholder="快速追加共享任务..."
-                  className="w-56 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] outline-none focus:border-sky-400"
+                  className="w-56 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[12px] outline-none focus:border-sky-400"
                 />
                 <button
                   type="button"
                   disabled={actionBusy || !newTaskSubject.trim()}
                   onClick={() => void handleAddTask()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--dc-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="h-3 w-3" />
                   <span>添加</span>
@@ -320,7 +320,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
           </div>
 
           {layers.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white/70 py-10 text-center text-[12.5px] text-zinc-400">
+            <div className="rounded-2xl border border-dashed border-[var(--dc-border)] bg-[var(--dc-surface)] py-10 text-center text-[12.5px] text-[var(--dc-subtle)]">
               暂无共享任务
             </div>
           ) : (
@@ -336,11 +336,11 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                 return (
                   <div
                     key={colIdx}
-                    className="w-72 shrink-0 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3 shadow-2xs"
+                    className="w-72 shrink-0 rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-3 shadow-2xs"
                   >
                     <div className="mb-2.5 flex items-center justify-between text-[11.5px]">
-                      <span className="font-medium text-zinc-600">{colTitle}</span>
-                      <span className="font-mono text-zinc-400 tabular-nums">
+                      <span className="font-medium text-[var(--dc-text-2)]">{colTitle}</span>
+                      <span className="font-mono text-[var(--dc-subtle)] tabular-nums">
                         {doneInCol}/{colTasks.length}
                       </span>
                     </div>
@@ -362,13 +362,13 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                             key={t.id}
                             data-team-task={t.id}
                             onClick={() => setInspectedTaskId(t.id)}
-                            className={`rounded-xl border bg-white p-3 transition-colors hover:border-sky-300 cursor-pointer ${
-                              inspectedTaskId === t.id ? "border-sky-400 ring-2 ring-sky-100" : "border-zinc-200/80"
+                            className={`rounded-xl border bg-[var(--dc-surface)] p-3 transition-colors hover:border-sky-300 cursor-pointer ${
+                              inspectedTaskId === t.id ? "border-sky-400 ring-2 ring-sky-100" : "border-[var(--dc-border)]"
                             }`}
                           >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-[11px] font-semibold text-zinc-400">
+                                  <span className="font-mono text-[11px] font-semibold text-[var(--dc-subtle)]">
                                     #{t.id}
                                   </span>
                                   {t.status === "pending" && t.blockedBy.length === 0 && !t.owner && (
@@ -386,7 +386,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                               </div>
                               <div
                                 title={t.description || t.subject}
-                                className="mt-1.5 line-clamp-2 text-[12.5px] font-medium leading-snug text-zinc-900"
+                                className="mt-1.5 line-clamp-2 text-[12.5px] font-medium leading-snug text-[var(--dc-text)]"
                               >
                                 {t.subject.length > 36 ? `${t.subject.slice(0, 35)}…` : t.subject}
                               </div>
@@ -403,22 +403,22 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                                   ))}
                                 </div>
                               )}
-                              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
+                              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-[var(--dc-muted)]">
                                 <div className="flex min-w-0 items-center gap-1.5">
                                   {ownerMember ? (
                                     <>
                                       <AgentTeamAvatar member={ownerMember} size="sm" />
-                                      <span className="truncate font-medium text-zinc-700">
+                                      <span className="truncate font-medium text-[var(--dc-text-2)]">
                                         {ownerMember.name}
                                       </span>
                                     </>
                                   ) : (
-                                    <span className="truncate text-zinc-400">
+                                    <span className="truncate text-[var(--dc-subtle)]">
                                       {t.owner || "未指派负责人"}
                                     </span>
                                   )}
                                 </div>
-                                <span className="shrink-0 truncate max-w-[110px] font-mono text-[10.5px] text-zinc-400">
+                                <span className="shrink-0 truncate max-w-[110px] font-mono text-[10.5px] text-[var(--dc-subtle)]">
                                   {colIdx === 0
                                     ? "起点"
                                     : t.blockedBy.length > 0
@@ -434,7 +434,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                               {/* 1-click Task Assign for pending/in-progress tasks */}
                               {canAssign && (
                                 <div
-                                  className="mt-2 pt-1.5 border-t border-zinc-100"
+                                  className="mt-2 pt-1.5 border-t border-[var(--dc-border)]"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {assigningTaskId === t.id ? (
@@ -472,36 +472,36 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
 
         {/* Floating Task Detail Card (aligned with cc-haha bottom-right task inspector) */}
         {inspectedTask && (
-          <div className="sticky bottom-3 left-full z-20 ml-auto w-80 rounded-2xl border border-zinc-200 bg-white/95 p-4 shadow-lg backdrop-blur-xs">
+          <div className="sticky bottom-3 left-full z-20 ml-auto w-80 rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4 shadow-lg backdrop-blur-xs">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="font-mono text-[11px] font-semibold text-zinc-400">
+                <div className="font-mono text-[11px] font-semibold text-[var(--dc-subtle)]">
                   #{inspectedTask.id}
                 </div>
-                <div className="mt-0.5 text-[13px] font-semibold text-zinc-900">
+                <div className="mt-0.5 text-[13px] font-semibold text-[var(--dc-text)]">
                   {inspectedTask.subject}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedTaskId(null)}
-                className="rounded-md px-1.5 py-0.5 text-[12px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                className="rounded-md px-1.5 py-0.5 text-[12px] text-[var(--dc-subtle)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
                 title="关闭任务详情"
               >
                 ×
               </button>
             </div>
             {inspectedTask.description && (
-              <p className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-zinc-600">
+              <p className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[var(--dc-text-2)]">
                 {inspectedTask.description}
               </p>
             )}
             {inspectedTask.note && (
-              <div className="mt-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] text-zinc-600">
+              <div className="mt-2 rounded-lg bg-[var(--dc-surface-2)] px-2.5 py-1.5 text-[11px] text-[var(--dc-text-2)]">
                 备注：{inspectedTask.note}
               </div>
             )}
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] text-zinc-500">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--dc-border)] pt-2 text-[11px] text-[var(--dc-muted)]">
               <span>负责人: {inspectedTask.owner || "未指派"}</span>
               <span className="inline-flex flex-wrap items-center gap-1">
                 <span>依赖:</span>
@@ -535,7 +535,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                   const m = memberByKey.get(inspectedTask.owner!);
                   if (m) onSelectMember(m.agentId);
                 }}
-                className="mt-2.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="mt-2.5 w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1 text-[11.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
               >
                 查看负责人 {inspectedTask.owner} 详情 →
               </button>
@@ -545,9 +545,9 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
       </div>
 
       {/* Bottom Legend Bar (aligned with cc-haha) */}
-      <div className="flex flex-wrap items-center gap-4 border-t border-zinc-200/70 bg-white px-5 py-2 text-[11px] text-zinc-500">
+      <div className="flex flex-wrap items-center gap-4 border-t border-[var(--dc-border)] bg-[var(--dc-surface)] px-5 py-2 text-[11px] text-[var(--dc-muted)]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-4 border-t border-zinc-300" />
+          <span className="w-4 border-t border-[var(--dc-border-strong)]" />
           依赖未满足
         </span>
         <span className="inline-flex items-center gap-1.5">

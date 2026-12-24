@@ -65,6 +65,13 @@ export interface ImWorkspaceOption {
   active: boolean;
 }
 
+export interface ImOutboundAttachment {
+  kind: "image" | "file";
+  filePath: string;
+  fileName: string;
+  caption?: string;
+}
+
 export interface ImBotCallbacks {
   getStatusText: () => string;
   interruptCurrent: () => void;
@@ -76,6 +83,7 @@ export interface ImBotCallbacks {
       images?: ImageAttachment[];
       onProgress?: (stage: string) => void;
       onTextDelta?: (accumulated: string) => void;
+      onAttachment?: (attachment: ImOutboundAttachment) => void;
     },
   ) => Promise<string>;
   listWorkspaces?: () => ImWorkspaceOption[];
@@ -86,6 +94,7 @@ export interface ImBotCallbacks {
     opts?: {
       images?: ImageAttachment[];
       onProgress?: (stage: string) => void;
+      onAttachment?: (attachment: ImOutboundAttachment) => void;
     },
   ) => Promise<string>;
   resolvePendingApproval?: (callId: string, decision: "allow" | "deny") => boolean;

@@ -161,13 +161,13 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-[#FAFAFA] px-4 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-4 py-3.5">
         <div>
-          <div className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--dc-text)]">
             <Sparkles className="h-4 w-4 text-blue-600" />
             <span>受控自我进化（RSI · 轨迹蒸馏）</span>
           </div>
-          <p className="mt-0.5 text-[12px] text-zinc-500">
+          <p className="mt-0.5 text-[12px] text-[var(--dc-muted)]">
             自动扫描近期会话的高频工具报错与纠正轨迹，蒸馏为可校验、可回滚的项目 Skill 提案与 Harness 诊断（绝不静默修改核心源码）。
           </p>
         </div>
@@ -175,7 +175,7 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
           type="button"
           disabled={running}
           onClick={() => void handleRun()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--dc-accent)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >
           {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           <span>{running ? "分析中..." : "分析近期会话"}</span>
@@ -184,10 +184,10 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
 
       {/* Knowledge Hit-Rate Telemetry */}
       {knowledgeTelemetry && (knowledgeTelemetry.totals.totalSkills > 0 || knowledgeTelemetry.totals.totalMemories > 0) && (
-        <div className="rounded-2xl border border-zinc-200/80 bg-white px-4 py-3 space-y-2.5">
+        <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <span className="font-semibold text-zinc-800">技能与记忆命中率观测</span>
-            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-500">
+            <span className="font-semibold text-[var(--dc-text)]">技能与记忆命中率观测</span>
+            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--dc-muted)]">
               <span>
                 Skills 活跃 <strong className="text-emerald-700">{knowledgeTelemetry.totals.activeSkills}</strong>/{knowledgeTelemetry.totals.totalSkills}
                 {knowledgeTelemetry.totals.staleSkills > 0 && (
@@ -205,7 +205,7 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
                 key={`sk:${s.name}`}
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
                   s.stale
-                    ? "border-zinc-200 bg-zinc-50 text-zinc-400"
+                    ? "border-[var(--dc-border)] bg-[var(--dc-surface-2)] text-[var(--dc-subtle)]"
                     : "border-emerald-200 bg-emerald-50 text-emerald-700"
                 }`}
               >
@@ -218,7 +218,7 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
                 key={`mem:${m.name}`}
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
                   m.stale
-                    ? "border-zinc-200 bg-zinc-50 text-zinc-400"
+                    ? "border-[var(--dc-border)] bg-[var(--dc-surface-2)] text-[var(--dc-subtle)]"
                     : "border-blue-200 bg-blue-50 text-blue-700"
                 }`}
               >
@@ -231,14 +231,14 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center py-14 text-[13px] text-zinc-400">
+        <div className="flex items-center justify-center py-14 text-[13px] text-[var(--dc-subtle)]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载历史记录...
         </div>
       ) : !active ? (
-        <div className="rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-12 text-center">
-          <div className="text-[13.5px] font-medium text-zinc-700">尚无进化分析记录</div>
-          <p className="mt-1 text-[12px] text-zinc-400">
-            点击右上角「分析近期会话」，或在聊天框运行 <code className="rounded bg-zinc-100 px-1.5 py-0.5">/evolve</code> 开始一次受控复盘。
+        <div className="rounded-2xl border border-dashed border-[var(--dc-border)] bg-[var(--dc-surface)] px-6 py-12 text-center">
+          <div className="text-[13.5px] font-medium text-[var(--dc-text-2)]">尚无进化分析记录</div>
+          <p className="mt-1 text-[12px] text-[var(--dc-subtle)]">
+            点击右上角「分析近期会话」，或在聊天框运行 <code className="rounded bg-[var(--dc-surface-2)] px-1.5 py-0.5">/evolve</code> 开始一次受控复盘。
           </p>
         </div>
       ) : (
@@ -252,8 +252,8 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
                   onClick={() => setSelectedId(r.id)}
                   className={`rounded-lg px-2.5 py-1 font-mono text-[11.5px] transition-colors cursor-pointer ${
                     r.id === active.id
-                      ? "bg-zinc-900 text-white"
-                      : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                      ? "bg-[var(--dc-accent)] text-[var(--dc-accent-fg)]"
+                      : "border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
                   }`}
                 >
                   {r.id}
@@ -262,26 +262,26 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
             </div>
           )}
 
-          <div className="rounded-2xl border border-zinc-200/80 bg-white p-4 space-y-3">
-            <div className="text-[13.5px] font-medium text-zinc-900">{active.summary}</div>
+          <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4 space-y-3">
+            <div className="text-[13.5px] font-medium text-[var(--dc-text)]">{active.summary}</div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="rounded-xl bg-[#FAFAFA] px-3 py-2">
-                <div className="text-[11px] text-zinc-400">扫描会话</div>
-                <div className="mt-0.5 font-mono text-[16px] font-semibold text-zinc-900">{active.audit.scannedSessions}</div>
+              <div className="rounded-xl bg-[var(--dc-surface-2)] px-3 py-2">
+                <div className="text-[11px] text-[var(--dc-subtle)]">扫描会话</div>
+                <div className="mt-0.5 font-mono text-[16px] font-semibold text-[var(--dc-text)]">{active.audit.scannedSessions}</div>
               </div>
-              <div className="rounded-xl bg-[#FAFAFA] px-3 py-2">
-                <div className="text-[11px] text-zinc-400">工具调用</div>
-                <div className="mt-0.5 font-mono text-[16px] font-semibold text-zinc-900">{active.audit.totalToolCalls}</div>
+              <div className="rounded-xl bg-[var(--dc-surface-2)] px-3 py-2">
+                <div className="text-[11px] text-[var(--dc-subtle)]">工具调用</div>
+                <div className="mt-0.5 font-mono text-[16px] font-semibold text-[var(--dc-text)]">{active.audit.totalToolCalls}</div>
               </div>
-              <div className="rounded-xl bg-[#FAFAFA] px-3 py-2">
-                <div className="text-[11px] text-zinc-400">工具错误率</div>
-                <div className="mt-0.5 font-mono text-[16px] font-semibold text-zinc-900">
+              <div className="rounded-xl bg-[var(--dc-surface-2)] px-3 py-2">
+                <div className="text-[11px] text-[var(--dc-subtle)]">工具错误率</div>
+                <div className="mt-0.5 font-mono text-[16px] font-semibold text-[var(--dc-text)]">
                   {(active.audit.toolErrorRate * 100).toFixed(1)}%
                 </div>
               </div>
-              <div className="rounded-xl bg-[#FAFAFA] px-3 py-2">
-                <div className="text-[11px] text-zinc-400">失败模式聚类</div>
-                <div className="mt-0.5 font-mono text-[16px] font-semibold text-zinc-900">
+              <div className="rounded-xl bg-[var(--dc-surface-2)] px-3 py-2">
+                <div className="text-[11px] text-[var(--dc-subtle)]">失败模式聚类</div>
+                <div className="mt-0.5 font-mono text-[16px] font-semibold text-[var(--dc-text)]">
                   {active.audit.failureClusters.length}
                 </div>
               </div>
@@ -289,15 +289,15 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
 
             {active.audit.failureClusters.length > 0 && (
               <div className="pt-1">
-                <div className="mb-1.5 text-[12px] font-medium text-zinc-500">高频失败签名</div>
+                <div className="mb-1.5 text-[12px] font-medium text-[var(--dc-muted)]">高频失败签名</div>
                 <div className="space-y-1">
                   {active.audit.failureClusters.slice(0, 6).map((c, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-[#FAFAFA] px-2.5 py-1.5 text-[12px]"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[var(--dc-surface-2)] px-2.5 py-1.5 text-[12px]"
                     >
-                      <code className="truncate font-mono text-zinc-700">{c.signature}</code>
-                      <span className="shrink-0 font-mono text-[11px] text-zinc-400">
+                      <code className="truncate font-mono text-[var(--dc-text-2)]">{c.signature}</code>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--dc-subtle)]">
                         {c.count} 次 · {c.sessionCount} 会话
                       </span>
                     </div>
@@ -309,17 +309,17 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
 
           {active.skillProposals.length > 0 && (
             <div className="space-y-2.5">
-              <div className="text-[12.5px] font-semibold text-zinc-800">Skill 进化提案（需人工确认）</div>
+              <div className="text-[12.5px] font-semibold text-[var(--dc-text)]">Skill 进化提案（需人工确认）</div>
               {active.skillProposals.map((p) => {
                 const isApplied = Boolean(p.appliedAt && !p.rolledBackAt);
                 const isOpen = expandedSlug === p.slug;
                 return (
-                  <div key={p.slug} className="rounded-2xl border border-zinc-200/80 bg-white p-4">
+                  <div key={p.slug} className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[13.5px] font-semibold text-zinc-900">{p.title}</span>
-                          <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600">{p.slug}</code>
+                          <span className="text-[13.5px] font-semibold text-[var(--dc-text)]">{p.title}</span>
+                          <code className="rounded bg-[var(--dc-surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--dc-text-2)]">{p.slug}</code>
                           <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10.5px] text-blue-700">
                             {p.action === "update" ? "修订" : "新增"}
                           </span>
@@ -329,13 +329,13 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 text-[12.5px] text-zinc-600">{p.rationale}</p>
+                        <p className="mt-1 text-[12.5px] text-[var(--dc-text-2)]">{p.rationale}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setExpandedSlug(isOpen ? null : p.slug)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2.5 py-1 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] px-2.5 py-1 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
                         >
                           <span>预览</span>
                           {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -355,7 +355,7 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
                             type="button"
                             disabled={busySlug === p.slug}
                             onClick={() => void handleApply(active.id, p.slug)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--dc-accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
                           >
                             <Check className="h-3.5 w-3.5" />
                             <span>采纳并加载</span>
@@ -364,7 +364,7 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
                       </div>
                     </div>
                     {isOpen && (
-                      <pre className="mt-3 max-h-64 overflow-auto rounded-xl border border-zinc-200/80 bg-[#FAFAFA] p-3 font-mono text-[11.5px] leading-relaxed text-zinc-800 whitespace-pre-wrap">
+                      <pre className="mt-3 max-h-64 overflow-auto rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--dc-text)] whitespace-pre-wrap">
                         {p.skillMarkdown}
                       </pre>
                     )}
@@ -376,26 +376,26 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
 
           {active.harnessIssues.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-zinc-800">
-                <Wrench className="h-3.5 w-3.5 text-zinc-500" />
+              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--dc-text)]">
+                <Wrench className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                 <span>Harness / 工具级诊断（建议代码层修复）</span>
               </div>
               {active.harnessIssues.map((h, i) => (
-                <div key={i} className="rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5 text-[12.5px]">
-                  <div className="flex items-center gap-2 font-medium text-zinc-900">
+                <div key={i} className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-2.5 text-[12.5px]">
+                  <div className="flex items-center gap-2 font-medium text-[var(--dc-text)]">
                     <AlertTriangle
                       className={`h-3.5 w-3.5 ${
                         h.severity === "high"
                           ? "text-rose-500"
                           : h.severity === "medium"
                             ? "text-amber-500"
-                            : "text-zinc-400"
+                            : "text-[var(--dc-subtle)]"
                       }`}
                     />
                     <span>{h.title}</span>
                   </div>
-                  <div className="mt-1 text-[12px] text-zinc-500">证据：{h.evidence}</div>
-                  <div className="mt-0.5 text-[12px] text-zinc-700">建议：{h.suggestedFix}</div>
+                  <div className="mt-1 text-[12px] text-[var(--dc-muted)]">证据：{h.evidence}</div>
+                  <div className="mt-0.5 text-[12px] text-[var(--dc-text-2)]">建议：{h.suggestedFix}</div>
                 </div>
               ))}
             </div>

@@ -15,6 +15,7 @@ import {
   type ImBotCallbacks,
   type ImBotConfig,
   type ImLogEntry,
+  type ImOutboundAttachment,
   type ImStatusSnapshot,
 } from "./imBotHelpers.js";
 import { ImFeishuChannel } from "./imFeishuChannel.js";
@@ -249,6 +250,7 @@ export class ImBotManager {
       images?: ImageAttachment[];
       onBeforeAgent?: () => void;
       onAgentProgress?: (stage: string) => void;
+      onAttachment?: (attachment: ImOutboundAttachment) => void;
     },
   ): Promise<boolean> {
     const relayRes = this.tryHandleApprovalReply(text, channel);
@@ -256,7 +258,7 @@ export class ImBotManager {
     if (text === "/start" || text === "/help") {
       const idLine = extraHint?.chatId !== undefined ? `你的 Chat ID: ${extraHint.chatId}\n\n` : "";
       await sendReply(
-        `DanCoder 远程助手已就绪（默认通用模式）。\n${idLine}可用指令：\n/status - 查看当前运行模式、可用能力与模型状态\n/ws - 切换「通用模式（不绑项目）」或绑定本地项目（/ws 0 退回通用模式）\n/agent <任务> - 在已绑定的项目中运行完整工具链（支持远程审批与进度刷新）\n/new - 清空多轮记忆并开启新会话\n/stop - 中断当前任务\n直接发消息或图片即可多轮对话、联网搜索/抓取及调用在线 MCP 工具（不触碰本机文件）。`,
+        `DanCoder 远程助手已就绪（默认通用模式）。\n${idLine}可用指令：\n/status - 查看当前运行模式、可用能力与模型状态\n/ws - 切换「通用模式（不绑项目）」或绑定本地项目（/ws 0 退回通用模式）\n/agent <任务> - 在已绑定的项目中运行完整工具链（支持远程审批、进度刷新与文件回传）\n/new - 清空多轮记忆并开启新会话\n/stop - 中断当前任务\n直接发消息或图片即可多轮对话、生成图片、生成并回传文档/表格/代码文件、联网搜索及调用在线 MCP 工具（不触碰本机项目）。`,
       );
       return true;
     }
@@ -289,8 +291,15 @@ export class ImBotManager {
       }
       extraHint?.onBeforeAgent?.();
       const reply = this.callbacks.runAgentSessionPrompt
-        ? await this.callbacks.runAgentSessionPrompt(task, { images: extraHint?.images, onProgress: extraHint?.onAgentProgress })
-        : await this.callbacks.runPromptAndGetReply(task, { images: extraHint?.images });
+        ? await this.callbacks.runAgentSessionPrompt(task, {
+            images: extraHint?.images,
+            onProgress: extraHint?.onAgentProgress,
+            onAttachment: extraHint?.onAttachment,
+          })
+        : await this.callbacks.runPromptAndGetReply(task, {
+            images: extraHint?.images,
+            onAttachment: extraHint?.onAttachment,
+          });
       await sendReply(reply);
       this.pushLog(channel, "out", `已回复 Agent 任务 (${reply.length} 字)`);
       return true;

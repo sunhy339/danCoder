@@ -56,14 +56,14 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
         onClick={() => setMineSubTab("skills")}
         className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
           mineSubTab === "skills"
-            ? "border-zinc-900 bg-white shadow-2xs"
-            : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
+            ? "border-[var(--dc-border-strong)] bg-[var(--dc-surface)] shadow-2xs"
+            : "border-[var(--dc-border)] bg-[var(--dc-surface-2)] hover:bg-[var(--dc-surface)]"
         }`}
       >
-        <div className="text-[11.5px] font-medium text-zinc-500">已安装技能 (Skills)</div>
+        <div className="text-[11.5px] font-medium text-[var(--dc-muted)]">已安装技能 (Skills)</div>
         <div className="mt-1 flex items-baseline gap-2">
-          <span className="font-mono text-[22px] font-semibold text-zinc-900">{skills.length}</span>
-          <span className="text-[11.5px] text-zinc-400">按需注入专业工作流</span>
+          <span className="font-mono text-[22px] font-semibold text-[var(--dc-text)]">{skills.length}</span>
+          <span className="text-[11.5px] text-[var(--dc-subtle)]">按需注入专业工作流</span>
         </div>
       </button>
       <button
@@ -71,17 +71,17 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
         onClick={() => setMineSubTab("mcp")}
         className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
           mineSubTab === "mcp"
-            ? "border-zinc-900 bg-white shadow-2xs"
-            : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
+            ? "border-[var(--dc-border-strong)] bg-[var(--dc-surface)] shadow-2xs"
+            : "border-[var(--dc-border)] bg-[var(--dc-surface-2)] hover:bg-[var(--dc-surface)]"
         }`}
       >
-        <div className="text-[11.5px] font-medium text-zinc-500">MCP 连接器（已启用 / 总计）</div>
+        <div className="text-[11.5px] font-medium text-[var(--dc-muted)]">MCP 连接器（已启用 / 总计）</div>
         <div className="mt-1 flex items-baseline gap-2">
-          <span className="font-mono text-[22px] font-semibold text-zinc-900">
+          <span className="font-mono text-[22px] font-semibold text-[var(--dc-text)]">
             {mcpServers.filter((m) => !m.disabled).length}
-            <span className="text-[14px] font-normal text-zinc-400"> / {mcpServers.length}</span>
+            <span className="text-[14px] font-normal text-[var(--dc-subtle)]"> / {mcpServers.length}</span>
           </span>
-          <span className="text-[11.5px] text-zinc-400">支持单个启停</span>
+          <span className="text-[11.5px] text-[var(--dc-subtle)]">支持单个启停</span>
         </div>
       </button>
       <button
@@ -89,68 +89,68 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
         onClick={() => setMineSubTab("plugins")}
         className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
           mineSubTab === "plugins"
-            ? "border-zinc-900 bg-white shadow-2xs"
-            : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
+            ? "border-[var(--dc-border-strong)] bg-[var(--dc-surface)] shadow-2xs"
+            : "border-[var(--dc-border)] bg-[var(--dc-surface-2)] hover:bg-[var(--dc-surface)]"
         }`}
       >
-        <div className="text-[11.5px] font-medium text-zinc-500">运行时插件</div>
+        <div className="text-[11.5px] font-medium text-[var(--dc-muted)]">运行时插件</div>
         <div className="mt-1 flex items-baseline gap-2">
-          <span className="font-mono text-[22px] font-semibold text-zinc-900">{state.plugins.length}</span>
-          <span className="text-[11.5px] text-zinc-400">热加载自定义工具与命令</span>
+          <span className="font-mono text-[22px] font-semibold text-[var(--dc-text)]">{state.plugins.length}</span>
+          <span className="text-[11.5px] text-[var(--dc-subtle)]">热加载自定义工具与命令</span>
         </div>
       </button>
     </div>
 
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="inline-flex items-center gap-1 rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12.5px]">
+      <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[12.5px]">
         <button
           onClick={() => setMineSubTab("skills")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
             mineSubTab === "skills"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs"
-              : "text-zinc-500 hover:text-zinc-800"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+              : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
           }`}
         >
           <BookOpen className="h-3.5 w-3.5" />
           <span>技能</span>
-          <span className="font-mono text-[11px] text-zinc-400">{skills.length}</span>
+          <span className="font-mono text-[11px] text-[var(--dc-subtle)]">{skills.length}</span>
         </button>
         <button
           onClick={() => setMineSubTab("mcp")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
             mineSubTab === "mcp"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs"
-              : "text-zinc-500 hover:text-zinc-800"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+              : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
           }`}
         >
           <Plug className="h-3.5 w-3.5" />
           <span>连接器</span>
-          <span className="font-mono text-[11px] text-zinc-400">{mcpServers.length}</span>
+          <span className="font-mono text-[11px] text-[var(--dc-subtle)]">{mcpServers.length}</span>
         </button>
         <button
           onClick={() => setMineSubTab("plugins")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
             mineSubTab === "plugins"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs"
-              : "text-zinc-500 hover:text-zinc-800"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+              : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
           }`}
         >
           <Puzzle className="h-3.5 w-3.5" />
           <span>运行时插件</span>
-          <span className="font-mono text-[11px] text-zinc-400">{state.plugins.length}</span>
+          <span className="font-mono text-[11px] text-[var(--dc-subtle)]">{state.plugins.length}</span>
         </button>
       </div>
 
       <div className="flex items-center gap-2">
         {mineSubTab === "skills" && (
           <>
-            <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11.5px]">
+            <div className="inline-flex rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] p-0.5 text-[11.5px]">
               {(["all", "user", "project"] as const).map((sc) => (
                 <button
                   key={sc}
                   onClick={() => setMineSkillScope(sc)}
                   className={`rounded-md px-2.5 py-0.5 cursor-pointer ${
-                    mineSkillScope === sc ? "bg-zinc-900 text-white font-medium" : "text-zinc-500 hover:text-zinc-800"
+                    mineSkillScope === sc ? "bg-[var(--dc-accent)] text-[var(--dc-accent-fg)] font-medium" : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
                   }`}
                 >
                   {sc === "all" ? "全部" : sc === "user" ? "全局" : "项目"}
@@ -159,7 +159,7 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
             </div>
             <button
               onClick={() => setShowSkillModal(true)}
-              className="inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--dc-accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" /> 新建技能
             </button>
@@ -168,7 +168,7 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
         {mineSubTab === "mcp" && (
           <button
             onClick={() => setMcpModal({ name: "", target: "" })}
-            className="inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl bg-[var(--dc-accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" /> 添加连接器
           </button>
@@ -177,13 +177,13 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
           <>
             <button
               onClick={() => onQuickCommand("/plugins reload")}
-              className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" /> 热重载
             </button>
             <button
               onClick={() => setShowPluginModal(true)}
-              className="inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--dc-accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" /> 开发者脚手架
             </button>
@@ -197,18 +197,18 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
       <div className="space-y-3.5">
         {skills.length > 0 && (
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400">
-              <Search className="h-4 w-4 text-zinc-400" />
+            <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-2 focus-within:border-zinc-400">
+              <Search className="h-4 w-4 text-[var(--dc-subtle)]" />
               <input
                 value={mineSkillQuery}
                 onChange={(e) => setMineSkillQuery(e.target.value)}
                 placeholder="搜索已发现的全局或项目技能..."
-                className="w-full bg-transparent text-[13px] text-zinc-800 outline-none placeholder-zinc-400"
+                className="w-full bg-transparent text-[13px] text-[var(--dc-text)] outline-none placeholder-zinc-400"
               />
             </div>
-            <div className="shrink-0 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2 text-[12px] text-zinc-500">
-              共 <span className="font-mono font-semibold text-zinc-900">{skills.length}</span> 个技能 · 索引约{" "}
-              <span className="font-mono font-semibold text-zinc-900">
+            <div className="shrink-0 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2 text-[12px] text-[var(--dc-muted)]">
+              共 <span className="font-mono font-semibold text-[var(--dc-text)]">{skills.length}</span> 个技能 · 索引约{" "}
+              <span className="font-mono font-semibold text-[var(--dc-text)]">
                 {Math.ceil(
                   skills.reduce((sum, s) => sum + (s.name.length + (s.description || "").length + 24) / 3.5, 0),
                 ).toLocaleString()}
@@ -219,14 +219,14 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
         )}
 
         {skills.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
-            <div className="text-[13.5px] font-medium text-zinc-600">暂未发现本地或全局技能</div>
-            <div className="text-[12px] text-zinc-400">
+          <div className="rounded-2xl border border-dashed border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-14 text-center space-y-2.5">
+            <div className="text-[13.5px] font-medium text-[var(--dc-text-2)]">暂未发现本地或全局技能</div>
+            <div className="text-[12px] text-[var(--dc-subtle)]">
               可前往「技能」市场一键安装，或将 SKILL.md 放入 ~/.agents/skills / ~/.dancoder/skills
             </div>
             <button
               onClick={() => setTab("skills")}
-              className="mt-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="mt-1 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
             >
               浏览技能市场
             </button>
@@ -248,23 +248,23 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
                 <div
                   key={s.name}
                   onClick={() => void openLocalSkillDetail(s.name)}
-                  className="rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
+                  className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4 transition-all hover:border-[var(--dc-border-strong)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-[13.5px] font-semibold text-zinc-900">/{s.name}</span>
+                    <span className="truncate font-mono text-[13.5px] font-semibold text-[var(--dc-text)]">/{s.name}</span>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span
                         className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
-                          s.scope === "project" ? "bg-blue-50 text-blue-700" : "bg-zinc-100 text-zinc-600"
+                          s.scope === "project" ? "bg-blue-50 text-blue-700" : "bg-[var(--dc-surface-2)] text-[var(--dc-text-2)]"
                         }`}
                       >
                         {s.scope === "project" ? "项目" : "全局"}
                       </span>
-                      <span className="text-[11.5px] text-zinc-400">详情 →</span>
+                      <span className="text-[11.5px] text-[var(--dc-subtle)]">详情 →</span>
                     </div>
                   </div>
-                  <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{s.description}</p>
-                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--dc-muted)]">{s.description}</p>
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[var(--dc-subtle)]">
                     <span className="truncate font-mono">{s.source || ""}</span>
                     <span className="shrink-0 font-mono">
                       约 {Math.max(12, Math.ceil((s.name.length + (s.description || "").length + 24) / 3.5))} tokens
@@ -280,14 +280,14 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
     {/* Sub-tab 2: Configured MCP Connectors */}
     {mineSubTab === "mcp" &&
       (mcpServers.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
-          <div className="text-[13.5px] font-medium text-zinc-600">尚未连接外部服务</div>
-          <div className="text-[12px] text-zinc-400">
+        <div className="rounded-2xl border border-dashed border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-14 text-center space-y-2.5">
+          <div className="text-[13.5px] font-medium text-[var(--dc-text-2)]">尚未连接外部服务</div>
+          <div className="text-[12px] text-[var(--dc-subtle)]">
             在连接器市场添加 GitHub、Context7、Notion、Supabase 等 MCP 服务后，助手会在对话中自动按需调用
           </div>
           <button
             onClick={() => setTab("connectors")}
-            className="mt-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            className="mt-1 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
           >
             浏览连接器市场
           </button>
@@ -297,20 +297,20 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
           {mcpServers.map((m) => (
             <div
               key={m.name}
-              className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4"
+              className="flex flex-col justify-between rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-[11px] font-bold text-white ${
-                      m.disabled ? "bg-zinc-400" : "bg-zinc-900"
+                      m.disabled ? "bg-zinc-400" : "bg-[var(--dc-accent)]"
                     }`}
                   >
                     {m.name.slice(0, 2).toUpperCase()}
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</div>
-                    <div className={`text-[11px] ${m.disabled ? "text-zinc-400" : "text-emerald-600"}`}>
+                    <div className="truncate text-[14px] font-semibold text-[var(--dc-text)]">{m.name}</div>
+                    <div className={`text-[11px] ${m.disabled ? "text-[var(--dc-subtle)]" : "text-emerald-600"}`}>
                       {m.disabled ? "已停用" : "已启用"} · {m.url ? "HTTP/SSE" : "Stdio"}
                     </div>
                   </div>
@@ -333,13 +333,13 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
                   <button
                     onClick={() => void handleDeleteMcp(m.name)}
                     title="移除连接器"
-                    className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    className="rounded-lg p-1.5 text-[var(--dc-subtle)] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
-              <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-500">
+              <div className="mt-3 truncate rounded-lg bg-[var(--dc-surface-2)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--dc-muted)]">
                 {m.url || [m.command, ...(m.args || [])].filter(Boolean).join(" ")}
               </div>
             </div>
@@ -358,14 +358,14 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
           }}
         />
         {state.plugins.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
-            <div className="text-[13.5px] font-medium text-zinc-600">暂无自定义运行时插件</div>
-            <div className="text-[12px] text-zinc-400">
+          <div className="rounded-2xl border border-dashed border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-14 text-center space-y-2.5">
+            <div className="text-[13.5px] font-medium text-[var(--dc-text-2)]">暂无自定义运行时插件</div>
+            <div className="text-[12px] text-[var(--dc-subtle)]">
               运行时插件支持自动挂载工具、拦截工具调用（Pre/Post Hook）与服务注入，无需在提示词中手动提及
             </div>
             <button
               onClick={() => setShowPluginModal(true)}
-              className="mt-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="mt-1 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
             >
               + 生成插件脚手架
             </button>
@@ -373,11 +373,11 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
             {state.plugins.map((p) => (
-              <div key={p.name} className="rounded-2xl border border-zinc-200/90 bg-white p-4 space-y-3">
+              <div key={p.name} className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate text-[14px] font-semibold text-zinc-900">{p.name}</div>
-                    <div className="mt-0.5 text-[12px] text-zinc-500">{p.description || `${p.scope} plugin`}</div>
+                    <div className="truncate text-[14px] font-semibold text-[var(--dc-text)]">{p.name}</div>
+                    <div className="mt-0.5 text-[12px] text-[var(--dc-muted)]">{p.description || `${p.scope} plugin`}</div>
                   </div>
                   <button
                     onClick={() =>
@@ -395,13 +395,13 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
                     />
                   </button>
                 </div>
-                <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 font-mono text-[11px] text-zinc-400">
+                <div className="flex items-center justify-between border-t border-[var(--dc-border)] pt-2.5 font-mono text-[11px] text-[var(--dc-subtle)]">
                   <span>
                     {p.toolCount} 工具 · {p.commandCount} 命令
                   </span>
                   <button
                     onClick={() => onQuickCommand(`/plugins reload ${p.name}`)}
-                    className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                    className="text-[var(--dc-muted)] hover:text-[var(--dc-text)] cursor-pointer"
                   >
                     热重载
                   </button>
