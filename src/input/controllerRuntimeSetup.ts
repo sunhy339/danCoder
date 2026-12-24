@@ -36,6 +36,7 @@ import type { PlanTracker } from "../extensions/planTracker.js";
 import { PluginLoader } from "../extensions/pluginLoader.js";
 import type { RepoMapEngine } from "../extensions/repoMap.js";
 import type { SkillLoader } from "../extensions/skillLoader.js";
+import { buildSubagentRecoveryReminder } from "../extensions/subagentRecoveryPrompt.js";
 import type { SubagentRunner } from "../extensions/subagentRunner.js";
 import type { VerifierGate } from "../extensions/verifierGate.js";
 import {
@@ -258,7 +259,7 @@ export function createControllerToolPipeline(host: ControllerSetupHost): ToolPip
   return pipeline;
 }
 
-export function buildControllerDurableAnchor(host: Pick<ControllerSetupHost, "planTracker" | "getCheckpointManager" | "getSkillLoader">): string | null {
+export function buildControllerDurableAnchor(host: Pick<ControllerSetupHost, "planTracker" | "getCheckpointManager" | "getSkillLoader" | "getSubagentRunner">): string | null {
   const sections: string[] = [];
   const plan = host.planTracker.getPlan();
   if (plan && plan.steps.length > 0) {
@@ -272,6 +273,11 @@ export function buildControllerDurableAnchor(host: Pick<ControllerSetupHost, "pl
   const latestCp = host.getCheckpointManager().listCheckpoints()[0];
   const touchedFiles = latestCp ? Object.keys(latestCp.files) : [];
   if (touchedFiles.length > 0) sections.push(`Modified Files in Current Turn: ${touchedFiles.slice(0, 20).join(", ")}`);
+  const subRunner = host.getSubagentRunner?.();
+  if (subRunner) {
+    const subRecovery = buildSubagentRecoveryReminder(subRunner.listSummaries(), (id) => subRunner.canRevivePersisted(id));
+    if (subRecovery) sections.push(subRecovery);
+  }
   const restoredSkills = host.getSkillLoader().buildPostCompactSkillsRestoration();
   if (restoredSkills) sections.push(restoredSkills);
   return sections.length === 0 ? null : `=== Durable Progress Anchor (Authoritative) ===\n${sections.join("\n\n")}`;
@@ -287,8 +293,16 @@ export function createControllerReActLoop(host: ControllerSetupHost, toolPipelin
     () => host.drainMatchingSteers(),
     () => host.getQueueLength(),
     () => {
+      const reminders: string[] = [];
       const rem = host.planTracker.buildDynamicReminder(host.permissionGate.getMode());
-      return rem ? [rem] : [];
+      if (rem) reminders.push(rem);
+      const subRunner = host.getSubagentRunner();
+      const subRem = buildSubagentRecoveryReminder(
+        subRunner.listSummaries(),
+        (id) => subRunner.canRevivePersisted(id),
+      );
+      if (subRem) reminders.push(subRem);
+      return reminders;
     },
     (modifiedPaths, abortSignal) =>
       runAutoVerificationSensor(

@@ -23,6 +23,7 @@ import { generateSessionTitle } from "../extensions/sessionTitleGenerator.js";
 import { buildLocalRuleSessionTitle } from "../core/localModelProfile.js";
 import { resolveExecutionProfile } from "../core/executionProfile.js";
 import type { SkillLoader } from "../extensions/skillLoader.js";
+import { buildSubagentRecoveryReminder } from "../extensions/subagentRecoveryPrompt.js";
 import type { SubagentRunner } from "../extensions/subagentRunner.js";
 import { prepareAcpRetryPrompt, resolveAcpRetryEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
 import { classifyUserInputIntent } from "./inputIntent.js";
@@ -203,8 +204,18 @@ export async function enqueueOrRunControllerPrompt(
   const incompleteSteps = host.planTracker.getIncompleteSteps();
   const incompletePlanSummary =
     incompleteSteps.length > 0 ? incompleteSteps.map((s) => `- ${s.id} [${s.status}]: ${s.title}`).join("\n") : null;
-  const runningSubagentCount = host.getSubagentRunner().listSummaries().filter((a) => a.status === "running").length;
-  const intent = classifyUserInputIntent(rawPrompt, { incompletePlanSummary, runningSubagentCount });
+  const subRunner = host.getSubagentRunner();
+  const subSummaries = subRunner.listSummaries();
+  const runningSubagentCount = subSummaries.filter((a) => a.status === "running").length;
+  const interruptedSubagentSummary = buildSubagentRecoveryReminder(
+    subSummaries,
+    (id) => subRunner.canRevivePersisted(id),
+  );
+  const intent = classifyUserInputIntent(rawPrompt, {
+    incompletePlanSummary,
+    runningSubagentCount,
+    interruptedSubagentSummary,
+  });
 
   const promptWithIntent = intent.systemNote ? `${rawPrompt}\n\n${intent.systemNote}` : rawPrompt;
   const promptWithTeam =

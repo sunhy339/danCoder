@@ -15,7 +15,7 @@ export interface InputIntentResult {
 }
 
 const BARE_CONTINUATION_RE =
-  /^(?:continue|go on|keep going|proceed|next|c|继续|继续吧|接着|接着做|往下|下一步)[.。!！]*$/i;
+  /^(?:continue|go on|keep going|proceed|next|c|resume|restart|retry|继续|继续吧|接着|接着做|往下|下一步|恢复|恢复任务|重新开始|重跑|再跑一遍)[.。!！]*$/i;
 
 const FRUSTRATION_SIGNAL_RE =
   /(?:\b(?:wtf|wth|stop repeating|still broken|doesn't work|not working|same error|wrong again|try something else)\b|(?:又错了|还是不行|没修好|别重复了|换个思路|不对啊|还是报错|死循环))/i;
@@ -25,6 +25,7 @@ export function classifyUserInputIntent(
   context?: {
     incompletePlanSummary?: string | null;
     runningSubagentCount?: number;
+    interruptedSubagentSummary?: string | null;
   },
 ): InputIntentResult {
   const trimmed = (rawInput || "").trim();
@@ -40,10 +41,13 @@ export function classifyUserInputIntent(
         `${context.runningSubagentCount} background subagent(s) are currently running; use check_subagent(wait=true) if you need their results before proceeding.`,
       );
     }
+    if (context?.interruptedSubagentSummary) {
+      hints.push(context.interruptedSubagentSummary);
+    }
     const detail = hints.length > 0 ? `\n${hints.join("\n")}` : "";
     return {
       kind: "continuation",
-      systemNote: `<system-reminder>User sent a brief continuation signal ("${trimmed}"). Resume immediately from where you left off without recapping.${detail}</system-reminder>`,
+      systemNote: `<system-reminder>User sent a continuation/restart signal ("${trimmed}"). Immediately inspect any interrupted/failed subagents or unfinished plan items below—revive revivable teammates via send_subagent_message(agent_id, ..., background=true) or re-delegate failed work without redundant recaps.${detail}</system-reminder>`,
     };
   }
 

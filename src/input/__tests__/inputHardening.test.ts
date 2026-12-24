@@ -8,6 +8,8 @@ import { AgentController } from "../agentController.js";
 import { loadConfig } from "../configLoader.js";
 import { quoteShellArg } from "../harnessSensors.js";
 import { scheduleControllerBackgroundWakeup, type ControllerTurnRuntimeHost } from "../controllerTurnRuntime.js";
+import { classifyUserInputIntent } from "../inputIntent.js";
+import { buildSubagentRecoveryReminder } from "../../extensions/subagentRecoveryPrompt.js";
 import { handleSlashCommand, type SlashCommandContext } from "../slashCommands.js";
 
 function makeTestConfig(dir: string): DanCoderConfig {
@@ -309,5 +311,66 @@ describe("slashCommands $ARGUMENTS replacement & hardening", () => {
     // Must NOT drain or execute session-A's notification while session-B is active
     expect(steerQueue).toHaveLength(1);
     expect(steerQueue[0]!.sessionId).toBe("session-A");
+  });
+
+  it("detects aborted/failed subagents and unmerged worktrees for automatic loop recovery on restart/continue", () => {
+    const reminder = buildSubagentRecoveryReminder(
+      [
+        {
+          id: "core",
+          sessionId: "sub_core",
+          role: "general-purpose",
+          task: "Implement analyzer",
+          status: "aborted",
+          startedAt: 1,
+          tokens: 1000,
+          readOnly: false,
+          traceCount: 4,
+          branchName: "dancoder-sub-core",
+          worktreeMerged: false,
+          lastStep: "edit_file: analyzer.py",
+        },
+        {
+          id: "verification",
+          sessionId: "sub_ver",
+          role: "Verification",
+          task: "Verify",
+          status: "done",
+          startedAt: 2,
+          tokens: 500,
+          readOnly: false,
+          traceCount: 2,
+        },
+      ],
+      (id) => id === "core",
+    );
+    expect(reminder).toContain("#core");
+    expect(reminder).toContain("status=aborted");
+    expect(reminder).toContain("revivable=yes");
+    expect(reminder).toContain("dancoder-sub-core (unmerged worktree)");
+    expect(reminder).not.toContain("#verification");
+
+    const intent = classifyUserInputIntent("重新开始", { interruptedSubagentSummary: reminder });
+    expect(intent.kind).toBe("continuation");
+    expect(intent.systemNote).toContain("#core");
+    expect(intent.systemNote).toContain("send_subagent_message");
+
+    // Disappears cleanly once all subagents are done and merged
+    expect(
+      buildSubagentRecoveryReminder([
+        {
+          id: "core",
+          role: "general-purpose",
+          task: "Implement analyzer",
+          status: "done",
+          startedAt: 1,
+          tokens: 1000,
+          readOnly: false,
+          traceCount: 4,
+          branchName: "dancoder-sub-core",
+          worktreeMerged: true,
+        },
+      ]),
+    ).toBeNull();
   });
 });
