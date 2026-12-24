@@ -80,6 +80,12 @@ export const InspectorTabStrip: React.FC<InspectorTabStripProps> = ({
             key={ot.id}
             ref={isAct ? activeTabElRef : null}
             onClick={() => onSelectTab(ot.id)}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                onCloseTab(ot.id);
+              }
+            }}
             className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
               isAct
                 ? "bg-[var(--dc-surface-2)] font-medium text-[var(--dc-text)]"
@@ -106,6 +112,21 @@ export const InspectorTabStrip: React.FC<InspectorTabStripProps> = ({
     </div>
 
     <div className={`relative ml-1 flex shrink-0 items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`}>
+      {isGitRepo && gitChangesCount > 0 && (
+        <button
+          type="button"
+          title={`查看 ${gitChangesCount} 处 Git 变更差异`}
+          onClick={() => onOpenSingletonTab("review", "审查")}
+          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium cursor-pointer outline-none ${
+            activeTab === "review"
+              ? "bg-[var(--dc-ok-soft)] text-[var(--dc-ok-ink)]"
+              : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-ok)]"
+          }`}
+        >
+          <GitCompare className="h-3.5 w-3.5" />
+          <span className="font-mono tabular-nums">{gitChangesCount}</span>
+        </button>
+      )}
       <button
         type="button"
         title="成果实时预览（Markdown / Mermaid 图 / HTML 原型）"

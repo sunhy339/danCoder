@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { GitMerge, Loader2, ShieldCheck, X } from "lucide-react";
+import { GitMerge, Loader2, ShieldCheck, Trash2, X } from "lucide-react";
 import { DeliveryCard, type DeliveryCheckEvidence, type DeliveryStatus } from "../spatial/DeliveryCard";
+import { formatSubagentStep } from "../../lib/activityModel";
 import type { TeamMemberSnapshot } from "./types";
 
 interface VerifyState {
@@ -16,6 +17,7 @@ interface IntegrationState {
   status: "ready_for_verification" | "conflicted";
   integrationBranch: string;
   integrationPath: string;
+  sourceBranches: string[];
   conflictFiles: string[];
   message: string;
 }
@@ -102,7 +104,7 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
     }
   };
 
-  const runSafeApply = async (key: string, branch: string, worktreePath?: string) => {
+  const runSafeApply = async (key: string, branch: string, worktreePath?: string, sourceBranches?: string[]) => {
     setApplyingKey(key);
     setNotice(null);
     try {
@@ -110,7 +112,7 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
       const res = await fetch("/api/workflow/worktree/safe-apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branch, worktreePath, expectedFingerprint }),
+        body: JSON.stringify({ branch, worktreePath, expectedFingerprint, sourceBranches, cleanup: true }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -124,12 +126,34 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
           status: "applied",
         },
       }));
+      if (key === "__integration__") setIntegration(null);
       setNotice({ ok: true, text: data.message || `已安全合入分支 ${branch} 到主工作区` });
       onRefresh();
     } catch (err) {
       setNotice({ ok: false, text: (err as Error).message });
     } finally {
       setApplyingKey(null);
+    }
+  };
+
+  const cleanupIntegrationCopy = async () => {
+    if (!integration) return;
+    setNotice(null);
+    try {
+      const res = await fetch("/api/workflow/worktree/cleanup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ worktreePath: integration.integrationPath, branch: integration.integrationBranch }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setNotice({ ok: false, text: data.error || "清理集成副本失败" });
+        return;
+      }
+      setIntegration(null);
+      setNotice({ ok: true, text: `已清理临时集成副本 ${integration.integrationBranch}，各成员独立分支保持完好。` });
+    } catch (err) {
+      setNotice({ ok: false, text: (err as Error).message });
     }
   };
 
@@ -153,6 +177,7 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
         status: data.status,
         integrationBranch: data.integrationBranch,
         integrationPath: data.integrationPath,
+        sourceBranches: branches,
         conflictFiles: Array.isArray(data.conflictFiles) ? data.conflictFiles : [],
         message: data.message || "",
       });
@@ -223,22 +248,43 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
           )}
 
           {integration && (
-            <DeliveryCard
-              title={`联合集成副本（${integration.integrationBranch}）`}
-              summary={integration.conflictFiles.length > 0 ? `冲突文件：${integration.conflictFiles.join(", ")}` : integration.message}
-              status={integration.status === "conflicted" ? "failed" : verifyMap["__integration__"]?.status ?? "unverified"}
-              branch={integration.integrationBranch}
-              changedFiles={verifyMap["__integration__"]?.changedFiles ?? integration.conflictFiles}
-              checks={verifyMap["__integration__"]?.checks}
-              artifactFingerprint={verifyMap["__integration__"]?.artifactFingerprint}
-              unverifiedItems={verifyMap["__integration__"]?.unverifiedItems}
-              ranAt={verifyMap["__integration__"]?.ranAt}
-              canApplyToProject={integration.status === "ready_for_verification"}
-              verifying={verifyingKey === "__integration__"}
-              applying={applyingKey === "__integration__"}
-              onRunVerification={() => void runVerify("__integration__", integration.integrationPath)}
-              onConfirmApply={() => void runSafeApply("__integration__", integration.integrationBranch, integration.integrationPath)}
-            />
+            <div className="space-y-1.5">
+              <DeliveryCard
+                title={`联合集成副本（${integration.integrationBranch}）`}
+                summary={integration.conflictFiles.length > 0 ? `冲突文件：${integration.conflictFiles.join(", ")}` : integration.message}
+                status={integration.status === "conflicted" ? "failed" : verifyMap["__integration__"]?.status ?? "unverified"}
+                branch={integration.integrationBranch}
+                changedFiles={verifyMap["__integration__"]?.changedFiles ?? integration.conflictFiles}
+                checks={verifyMap["__integration__"]?.checks}
+                artifactFingerprint={verifyMap["__integration__"]?.artifactFingerprint}
+                unverifiedItems={verifyMap["__integration__"]?.unverifiedItems}
+                ranAt={verifyMap["__integration__"]?.ranAt}
+                canApplyToProject={integration.status === "ready_for_verification"}
+                verifying={verifyingKey === "__integration__"}
+                applying={applyingKey === "__integration__"}
+                onRunVerification={() => void runVerify("__integration__", integration.integrationPath)}
+                onConfirmApply={() =>
+                  void runSafeApply(
+                    "__integration__",
+                    integration.integrationBranch,
+                    integration.integrationPath,
+                    integration.sourceBranches,
+                  )
+                }
+              />
+              {integration.status === "conflicted" && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void cleanupIntegrationCopy()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[11.5px] text-[var(--dc-muted)] hover:border-[var(--dc-er-border)] hover:text-[var(--dc-er)] cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>清理冲突集成副本</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           {isolatedMembers.length === 0 ? (
@@ -252,7 +298,7 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
                 <DeliveryCard
                   key={m.agentId}
                   title={`${m.name}（${m.role}）`}
-                  summary={m.lastStep || `分支 ${m.branchName}`}
+                  summary={formatSubagentStep(m.lastStep) || `分支 ${m.branchName}`}
                   status={v?.status ?? "unverified"}
                   branch={m.branchName}
                   changedFiles={v?.changedFiles ?? []}

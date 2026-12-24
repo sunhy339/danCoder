@@ -1,60 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { resolveWorkspaceVerifyCommands } from "../core/verificationGates.js";
+import {
+  countConsecutiveSameFailures,
+  detectWorkspaceVerifyCommand,
+  normalizeGoalFailureSignature,
+  parseGoalCommandArgs,
+  type ActiveGoalSnapshot,
+  type GoalIterationLog,
+  type GoalPhase,
+  type GoalRecord,
+  type GoalStatus,
+  type ParsedGoalArgs,
+} from "./goalHelpers.js";
 
-export type GoalStatus = "running" | "paused" | "completed" | "failed" | "stopped";
-export type GoalPhase = "running" | "verifying" | "reviewing" | "pausing" | "paused" | "completed" | "failed" | "stopped";
-
-export interface GoalIterationLog {
-  iteration: number;
-  startedAt: number;
-  finishedAt: number;
-  summary: string;
-  agentDeclaredDone: boolean;
-  verifyPassed?: boolean;
-  verifyOutput?: string;
-  verifierPassed?: boolean;
-  verifierFeedback?: string;
-  costDeltaUsd: number;
-}
-
-export interface GoalRecord {
-  id: string;
-  goal: string;
-  status: GoalStatus;
-  createdAt: number;
-  updatedAt: number;
-  iteration: number;
-  maxIterations: number;
-  verifyCommand?: string;
-  autoDetectedVerify?: boolean;
-  budgetUsd?: number;
-  totalCostUsd: number;
-  lastError?: string;
-  history: GoalIterationLog[];
-}
-
-export interface ActiveGoalSnapshot {
-  goalId: string;
-  goal: string;
-  status: GoalPhase;
-  iteration: number;
-  maxIterations: number;
-  costUsd: number;
-  budgetUsd?: number;
-  verifyCommand?: string;
-  lastSummary?: string;
-}
-
-export interface ParsedGoalArgs {
-  subcommand: "start" | "status" | "pause" | "stop" | "resume" | "list" | "help";
-  goalText: string;
-  targetId?: string;
-  verifyCommand?: string;
-  maxIterations: number;
-  budgetUsd?: number;
-}
+export {
+  countConsecutiveSameFailures,
+  detectWorkspaceVerifyCommand,
+  normalizeGoalFailureSignature,
+  parseGoalCommandArgs,
+  type ActiveGoalSnapshot,
+  type GoalIterationLog,
+  type GoalPhase,
+  type GoalRecord,
+  type GoalStatus,
+  type ParsedGoalArgs,
+};
 
 export interface GoalRunnerDeps {
   workspaceRoot: string;
@@ -67,98 +38,20 @@ export interface GoalRunnerDeps {
     signal: AbortSignal,
   ) => Promise<{ passed: boolean; feedback: string }>;
   getContextRatio: () => number;
-  compactContext: (focus: string) => Promise<void>;
+  compactContext: (focus: string, signal?: AbortSignal) => Promise<void>;
   getCurrentCostUsd: () => number;
   onProgress: (event: ActiveGoalSnapshot) => void;
 }
 
-/**
- * Auto-detect a deterministic project verification command when the user did not pass --verify.
- * Prioritizes project-configured `verifyCommands`, then delegates to the unified polyglot manifest resolver.
- */
-export function detectWorkspaceVerifyCommand(
-  workspaceRoot: string,
-  configuredVerifyCommands?: string[],
-): string | undefined {
-  const resolved = resolveWorkspaceVerifyCommands(workspaceRoot, configuredVerifyCommands, {
-    includeBuildWithTest: true,
-  });
-  if (resolved.commands.length === 0) return undefined;
-  if (resolved.commands.length === 1) return resolved.commands[0];
-  return process.platform === "win32"
-    ? resolved.commands.join("; if ($LASTEXITCODE -eq 0) { ") + " }".repeat(resolved.commands.length - 1)
-    : resolved.commands.join(" && ");
-}
-
-export function parseGoalCommandArgs(raw: string): ParsedGoalArgs {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { subcommand: "status", goalText: "", maxIterations: 10 };
-  }
-
-  const lower = trimmed.toLowerCase();
-  if (lower === "status") return { subcommand: "status", goalText: "", maxIterations: 10 };
-  if (lower === "pause") return { subcommand: "pause", goalText: "", maxIterations: 10 };
-  if (lower === "stop" || lower === "cancel") return { subcommand: "stop", goalText: "", maxIterations: 10 };
-  if (lower === "list" || lower === "ls") return { subcommand: "list", goalText: "", maxIterations: 10 };
-  if (lower === "help" || lower === "-h" || lower === "--help") {
-    return { subcommand: "help", goalText: "", maxIterations: 10 };
-  }
-  if (lower === "resume" || lower.startsWith("resume ")) {
-    return {
-      subcommand: "resume",
-      goalText: "",
-      targetId: trimmed.slice("resume".length).trim() || undefined,
-      maxIterations: 10,
-    };
-  }
-
-  let remaining = trimmed;
-  let verifyCommand: string | undefined;
-  let maxIterations = 10;
-  let budgetUsd: number | undefined;
-
-  const verifyQuoted = /--verify\s+(?:"([^"]+)"|'([^']+)')/i.exec(remaining);
-  if (verifyQuoted) {
-    verifyCommand = (verifyQuoted[1] ?? verifyQuoted[2] ?? "").trim();
-    remaining = remaining.replace(verifyQuoted[0], " ").trim();
-  } else {
-    const verifyBare = /--verify\s+(\S+)/i.exec(remaining);
-    if (verifyBare) {
-      verifyCommand = verifyBare[1].trim();
-      remaining = remaining.replace(verifyBare[0], " ").trim();
-    }
-  }
-
-  const maxIterMatch = /--max-iter(?:ations)?\s+(\d+)/i.exec(remaining);
-  if (maxIterMatch) {
-    maxIterations = Math.max(1, Math.min(50, Number(maxIterMatch[1]) || 10));
-    remaining = remaining.replace(maxIterMatch[0], " ").trim();
-  }
-
-  const budgetMatch = /--budget\s+\$?(\d+(?:\.\d+)?)/i.exec(remaining);
-  if (budgetMatch) {
-    const parsed = Number(budgetMatch[1]);
-    if (Number.isFinite(parsed) && parsed > 0) budgetUsd = parsed;
-    remaining = remaining.replace(budgetMatch[0], " ").trim();
-  }
-
-  return {
-    subcommand: "start",
-    goalText: remaining.replace(/\s{2,}/g, " ").trim(),
-    verifyCommand: verifyCommand || undefined,
-    maxIterations,
-    budgetUsd,
-  };
-}
+const STAGNATION_PAUSE_THRESHOLD = 3;
 
 /**
  * Autonomous Goal Loop Runner (inspired by Ralph Loop & Antigravity /goal).
- * - Persists goal state & iteration history to .dancoder/goals/<id>.json + .md
+ * - Atomically persists goal state & iteration history to .dancoder/goals/<id>.json + .md
  * - Auto-detects workspace build/test verification command when --verify is omitted
  * - Runs deterministic shell verification gate + independent read-only Verifier review
- * - Distinguishes graceful pause (finish current turn) vs immediate stop (abort now)
- * - Auto-compacts context when window ratio exceeds 70% to prevent Context Rot
+ * - Detects consecutive identical failures (stagnation guard: 2x strategy pivot, 3x graceful pause)
+ * - Auto-compacts context when window ratio exceeds 70% with AbortSignal support
  * - Enforces maxIterations & USD budget circuit breakers
  */
 export class GoalRunner {
@@ -193,9 +86,6 @@ export class GoalRunner {
     return this.activeSnapshot ? { ...this.activeSnapshot } : null;
   }
 
-  /**
-   * Graceful pause: finish the current iteration & verification cleanly, then pause before the next loop.
-   */
   requestPause(): boolean {
     if (!this.activeGoalId) return false;
     this.pauseRequested = true;
@@ -209,9 +99,6 @@ export class GoalRunner {
     return true;
   }
 
-  /**
-   * Immediate stop: abort the in-flight turn right away.
-   */
   requestStop(): boolean {
     if (!this.activeGoalId) return false;
     this.pauseRequested = false;
@@ -219,11 +106,17 @@ export class GoalRunner {
     return true;
   }
 
+  private atomicWrite(filePath: string, content: string): void {
+    const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  }
+
   saveRecord(record: GoalRecord): void {
     fs.mkdirSync(this.goalsDir, { recursive: true });
     record.updatedAt = Date.now();
-    fs.writeFileSync(this.jsonPath(record.id), JSON.stringify(record, null, 2), "utf8");
-    fs.writeFileSync(this.mdPath(record.id), this.renderGoalMarkdownFile(record), "utf8");
+    this.atomicWrite(this.jsonPath(record.id), JSON.stringify(record, null, 2));
+    this.atomicWrite(this.mdPath(record.id), this.renderGoalMarkdownFile(record));
   }
 
   loadRecord(id: string): GoalRecord | null {
@@ -348,10 +241,12 @@ export class GoalRunner {
           try {
             await deps.compactContext(
               `保留长任务目标「${record.goal}」的当前进度、已修改文件、验收状态与未完成项，丢弃冗余过程细节。`,
+              this.activeAbort.signal,
             );
           } catch {
             // Best-effort compaction
           }
+          if (this.activeAbort.signal.aborted) return stopAborted("上下文压缩阶段被用户中止");
         }
 
         record.iteration += 1;
@@ -392,7 +287,6 @@ export class GoalRunner {
 
         const shellGateOk = record.verifyCommand ? verifyPassed === true : true;
 
-        // Independent read-only Verifier gate when Agent claims completion and shell gate is green
         if (agentDeclaredDone && shellGateOk && deps.runIndependentVerifier) {
           emit("reviewing", "独立验收官正在对照原始目标逐条终审...");
           try {
@@ -407,6 +301,13 @@ export class GoalRunner {
           }
         }
 
+        const failureSignature =
+          verifyPassed === false
+            ? normalizeGoalFailureSignature("verify", verifyOutput)
+            : verifierPassed === false
+              ? normalizeGoalFailureSignature("verifier", verifierFeedback)
+              : undefined;
+
         record.history.push({
           iteration: record.iteration,
           startedAt: iterStart,
@@ -417,6 +318,7 @@ export class GoalRunner {
           verifyOutput,
           verifierPassed,
           verifierFeedback,
+          failureSignature,
           costDeltaUsd: costDelta,
         });
 
@@ -428,6 +330,15 @@ export class GoalRunner {
           record.lastError = undefined;
           this.saveRecord(record);
           emit("completed", `第 ${record.iteration} 轮完成并通过全部验收`);
+          return record;
+        }
+
+        const repeatCount = countConsecutiveSameFailures(record.history);
+        if (repeatCount >= STAGNATION_PAUSE_THRESHOLD) {
+          record.status = "paused";
+          record.lastError = `连续 ${repeatCount} 轮出现相同失败（停滞保护触发），已自动暂停以避免空转消耗。请检查根因或调整方向后运行 /goal resume ${record.id}`;
+          this.saveRecord(record);
+          emit("paused", record.lastError);
           return record;
         }
 
@@ -491,7 +402,26 @@ export class GoalRunner {
         "3. 只有当你确信核心目标已完整实现且所有验证通过时，才在回复末尾输出 `<goal_complete>`；否则汇报本轮进展与剩余待办，系统将自动进入下一轮。",
       );
     } else if (last) {
-      parts.push(`上一轮（第 ${last.iteration} 轮）摘要：${last.summary.slice(0, 400)}`);
+      if (record.history.length > 1) {
+        const ledger = record.history
+          .slice(-3)
+          .map((h) => {
+            const tag = h.verifyPassed === false ? "命令失败" : h.verifierPassed === false ? "终审打回" : h.verifyPassed === true ? "命令通过" : "推进中";
+            return `- 第 ${h.iteration} 轮 [${tag}]：${h.summary.replace(/\s+/g, " ").slice(0, 120)}`;
+          })
+          .join("\n");
+        parts.push(`最近轮次台账（避免重复已失败路径）：\n${ledger}`);
+      } else {
+        parts.push(`上一轮（第 ${last.iteration} 轮）摘要：${last.summary.slice(0, 400)}`);
+      }
+
+      const repeatCount = countConsecutiveSameFailures(record.history);
+      if (repeatCount >= 2) {
+        parts.push(
+          `🛑 停滞预警：已连续 ${repeatCount} 轮出现相同失败。禁止继续做局部微调，请先重新读取相关源码与完整报错堆栈、定位真正根因并更换解决思路（若再重复 1 轮将自动暂停）。`,
+        );
+      }
+
       if (last.verifyPassed === false && last.verifyOutput) {
         parts.push(
           `⚠️ 上一轮验收命令失败，必须优先修复以下错误：\n\`\`\`\n${last.verifyOutput.slice(-1400)}\n\`\`\``,
@@ -519,12 +449,8 @@ export class GoalRunner {
       `- **进度**：${record.iteration} / ${record.maxIterations} 轮`,
       `- **累计花费**：$${record.totalCostUsd.toFixed(4)}${record.budgetUsd ? ` / 预算 $${record.budgetUsd.toFixed(2)}` : ""}`,
     ];
-    if (record.verifyCommand) {
-      lines.push(`- **验收命令**：\`${record.verifyCommand}\``);
-    }
-    if (record.lastError) {
-      lines.push(`- **最近备注**：${record.lastError}`);
-    }
+    if (record.verifyCommand) lines.push(`- **验收命令**：\`${record.verifyCommand}\``);
+    if (record.lastError) lines.push(`- **最近备注**：${record.lastError}`);
     if (record.history.length > 0) {
       lines.push("", "## 迭代记录");
       for (const h of record.history) {

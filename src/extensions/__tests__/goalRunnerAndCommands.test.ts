@@ -238,4 +238,37 @@ describe("GoalRunner & SessionStore.fork", () => {
     expect(pausedRec.status).toBe("paused");
     expect(pausedRec.iteration).toBe(1);
   });
+
+  it("triggers strategy pivot on 2 identical failures and auto-pauses on 3rd consecutive failure (stagnation guard)", async () => {
+    const ws = makeTmpDir("goal-stagnation");
+    const runner = new GoalRunner(ws);
+    const rec = runner.createRecord(parseGoalCommandArgs('修复构建 --verify "npm test" --max-iter 6'));
+
+    const prompts: string[] = [];
+    let compactReceivedSignal = false;
+    const finalRec = await runner.runGoal(rec, {
+      workspaceRoot: ws,
+      runTurn: async (prompt) => {
+        prompts.push(prompt);
+        return { finalText: "尝试修复中 <goal_complete>", aborted: false };
+      },
+      runVerifyShell: async () => ({
+        exitCode: 1,
+        output: "TypeError: Cannot read properties of undefined (reading 'foo')\nDuration: 123ms",
+      }),
+      getContextRatio: () => 0.8,
+      compactContext: async (_focus, signal) => {
+        if (signal) compactReceivedSignal = true;
+      },
+      getCurrentCostUsd: () => 0.01,
+      onProgress: vi.fn(),
+    });
+
+    expect(finalRec.status).toBe("paused");
+    expect(finalRec.iteration).toBe(3);
+    expect(finalRec.lastError).toContain("停滞保护触发");
+    expect(prompts[2]).toContain("停滞预警");
+    expect(prompts[2]).toContain("最近轮次台账");
+    expect(compactReceivedSignal).toBe(true);
+  });
 });

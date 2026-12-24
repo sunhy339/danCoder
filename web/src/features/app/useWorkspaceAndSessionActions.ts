@@ -297,8 +297,17 @@ export function useWorkspaceAndSessionActions({
         body: JSON.stringify({ sessionId: id, workspacePath }),
         signal: ac.signal,
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        busy?: boolean;
+        error?: string;
+        state?: AppState;
+      };
       if (seq !== resumeSeqRef.current || ac.signal.aborted) return;
+      if (res.status === 409 || data.busy) {
+        setShellError(data.error || "当前会话正在运行中，请等待本轮完成或先停止后再切换会话");
+        return;
+      }
       setActiveView("chat");
       setActiveSubagentId(null);
       const switchedWorkspace = Boolean(

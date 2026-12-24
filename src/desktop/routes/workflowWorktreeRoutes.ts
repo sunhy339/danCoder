@@ -156,6 +156,10 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
       sendJson(res, 400, { ok: false, error: "Invalid or out-of-scope worktree path" });
       return true;
     }
+    const shouldCleanup = body.cleanup !== false;
+    const sourceBranches = Array.isArray(body.sourceBranches)
+      ? (body.sourceBranches as unknown[]).map((b) => String(b ?? "").trim()).filter(Boolean)
+      : [];
     const result = safeApplyWorktreeBranch({
       repoRoot: workspaceRoot,
       branch,
@@ -163,7 +167,22 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
       worktreePath: worktreePath ?? undefined,
       expectedFingerprint,
     });
-    sendJson(res, result.code, result);
+    if (result.ok && shouldCleanup) {
+      controller.subagentRunner.markBranchMerged(branch, true);
+      for (const sb of sourceBranches) {
+        controller.subagentRunner.markBranchMerged(sb, true);
+      }
+      if (worktreePath && normalizeCmpPath(worktreePath) !== normalizeCmpPath(workspaceRoot)) {
+        removeWorkflowWorktree(workspaceRoot, worktreePath, branch);
+      }
+    }
+    sendJson(res, result.code, {
+      ...result,
+      cleaned: result.ok && shouldCleanup,
+      message: result.ok
+        ? `已安全合入分支 ${branch} 到主工作区${shouldCleanup ? "并自动清理隔离副本" : ""}`
+        : undefined,
+    });
     return true;
   }
 

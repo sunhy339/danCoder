@@ -37,6 +37,7 @@ import {
   cleanupSafeSubagentWorktrees,
   discardSubagentWorktree,
   getSubagentWorktreeDiff,
+  markSubagentBranchMerged,
   mergeSubagentWorktree,
   type SubagentWorktreeDiff,
   type SubagentWorktreeMergeResult,
@@ -177,6 +178,16 @@ export class SubagentRunner {
 
   cleanupSafeWorktrees(): number {
     return cleanupSafeSubagentWorktrees(this.agents, this.deps.config.workspaceRoot, () => this.persistIndex());
+  }
+
+  markBranchMerged(branchName: string, cleanup = true): { marked: number; cleaned: number } {
+    return markSubagentBranchMerged(
+      this.agents,
+      this.deps.config.workspaceRoot,
+      branchName,
+      (dir?: string) => this.persistIndex(dir),
+      cleanup,
+    );
   }
 
   private isNested(source?: string): boolean {

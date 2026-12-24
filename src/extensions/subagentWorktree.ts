@@ -319,6 +319,39 @@ export function cleanupAllSubagentWorktrees(
     : "No active subagent git worktrees to clean up.";
 }
 
+export function markSubagentBranchMerged(
+  agents: ReadonlyMap<string, SubagentRecord>,
+  workspaceRoot: string,
+  branchName: string,
+  persistIndex: (dir?: string) => void,
+  cleanup = true,
+): { marked: number; cleaned: number } {
+  const target = branchName.trim();
+  if (!target) return { marked: 0, cleaned: 0 };
+  let marked = 0;
+  let cleaned = 0;
+  const touchedDirs = new Set<string | undefined>();
+
+  for (const rec of agents.values()) {
+    if (rec.branchName !== target) continue;
+    rec.worktreeMerged = true;
+    marked += 1;
+    touchedDirs.add(rec.parentSessionDir);
+    if (cleanup && rec.worktreePath && fs.existsSync(rec.worktreePath)) {
+      if (safeRemoveSubagentWorktree(rec.worktreePath, workspaceRoot)) {
+        runGitSync(["branch", "-D", target], workspaceRoot);
+        rec.worktreePath = undefined;
+        cleaned += 1;
+      }
+    }
+  }
+
+  for (const dir of touchedDirs) {
+    persistIndex(dir);
+  }
+  return { marked, cleaned };
+}
+
 export function cleanupSafeSubagentWorktrees(
   agents: ReadonlyMap<string, SubagentRecord>,
   workspaceRoot: string,

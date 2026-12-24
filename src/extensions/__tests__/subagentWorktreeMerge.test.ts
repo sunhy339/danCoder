@@ -192,4 +192,43 @@ describe("SubagentRunner worktree diff, merge, conflict rollback, and follow-up"
     expect(detail.canFollowUp).toBe(true);
     expect(detail.messages.some((m) => m.role === "user" && m.content.includes("Now summarize in one line"))).toBe(true);
   });
+
+  it("marks subagent branch merged and removes its worktree via markBranchMerged after external safe-apply", async () => {
+    const repoDir = initTempGitRepo();
+    let callIdx = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(_req: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        callIdx++;
+        if (callIdx === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "call_w3",
+            name: "write_file",
+            argumentsDelta: JSON.stringify({ path: "ext.txt", content: "via safe-apply\n" }),
+          };
+          yield { type: "done", finishReason: "stop" };
+        } else {
+          yield { type: "text_delta", delta: "Done." };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const runner = makeRunner(repoDir, mockProvider);
+    const delegateTool = runner.createTools().find((t) => t.name === "delegate_subagent")!;
+    await delegateTool.execute(
+      { role: "general-purpose", task: "Write ext.txt", read_only: false, use_worktree: true },
+      { workspaceRoot: repoDir, sessionId: "p4", sandbox: createSandboxBackend({ workspaceRoot: repoDir, sandboxMode: "local" } as DanCoderConfig) },
+    );
+    const summary = runner.listSummaries()[0]!;
+    expect(summary.branchName).toBeTruthy();
+
+    const markRes = runner.markBranchMerged(summary.branchName!, true);
+    expect(markRes.marked).toBe(1);
+    expect(markRes.cleaned).toBe(1);
+    expect(runner.getWorktreeDiff(summary.id).merged).toBe(true);
+    expect(runner.getWorktreeDiff(summary.id).available).toBe(false);
+  });
 });

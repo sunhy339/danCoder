@@ -175,7 +175,9 @@ export function renderMobileH5EventsScript(): string {
         } else if (ev.type === "goal_progress") {
           const stMap = {
             running: "推进中",
-            verifying: "验收中",
+            verifying: "命令验收中",
+            reviewing: "独立终审中",
+            pausing: "本轮后暂停",
             paused: "已暂停",
             completed: "已完成",
             failed: "失败",

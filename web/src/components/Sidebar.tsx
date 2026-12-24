@@ -1,18 +1,17 @@
 import React, { useState } from "react";
 import {
   Bell, CalendarClock, CheckCheck, ChevronDown, ChevronLeft, ChevronRight,
-  Copy, Download, EyeOff, Folder, FolderOpen, MoreHorizontal, Pencil, Pin,
-  PinOff, Plus, Search, Settings, Smartphone, SquarePen, Store, Trash2, Workflow, X,
+  Copy, EyeOff, Folder, FolderOpen, MoreHorizontal, Pin,
+  PinOff, Plus, Search, Settings, Smartphone, SquarePen, Store, Workflow, X,
 } from "lucide-react";
 import { WorkspaceBranchBadgeRow } from "./sidebar/WorkspaceGitBadges";
 import { SidebarSessionRow } from "./sidebar/SidebarSessionRow";
-import { formatRelTime, groupSessionsByTime, sameWorkspacePath } from "./sidebar/sidebarHelpers";
+import { formatRelTime, sameWorkspacePath } from "./sidebar/sidebarHelpers";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
 import { ConfirmModal } from "./ui/ConfirmModal";
-import { StatusDot } from "./ui/Badge";
 import { useUIStore } from "../stores/uiStore";
 
 declare const __APP_VERSION__: string;
@@ -386,8 +385,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {ws.pinned && (
                       <Pin className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
                     )}
-                    {wsSessions.length > 0 && isFolded && (
-                      <ChevronRight className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
+                    {wsSessions.length > 0 && (
+                      isFolded ? (
+                        <ChevronRight className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--dc-subtle)] opacity-0 transition-opacity group-hover:opacity-100" />
+                      )
                     )}
                   </span>
                   <div
