@@ -266,24 +266,64 @@ export async function dispatchControllerSlashCommand(
     clearSession: () => host.clearSession(),
     resumeSession: (id: string) => host.resumeSessionById(id),
     compactSession: async (focus?: string) => {
+      const session = host.getSession();
+      const ctxMgr = host.getContextManager();
+      const schemas = host.getToolPipeline().getToolSchemas();
+      const maxCtx = ctxMgr.getEffectiveMaxContextTokens();
+      const beforeTokens = ctxMgr.buildPayload(session, schemas).estimatedTokens;
+      const usage = host.getReActLoop().getCumulativeUsage();
+      host.eventBus.emit({
+        type: "status_update",
+        state: "compacting",
+        step: 0,
+        queueLength: 0,
+        usage,
+        contextTokens: beforeTokens,
+        maxContextTokens: maxCtx,
+      });
       const preNotes = await host.getHookEngine().runSimpleEvent("PreCompact", {
-        session_id: host.getSession().sessionId,
+        session_id: session.sessionId,
         focus: focus ?? "",
       });
       const mergedFocus = [focus?.trim(), ...preNotes].filter(Boolean).join("\n") || undefined;
-      const summary = await host.getContextManager().compact(
-        host.getSession(),
-        host.getProvider(),
-        mergedFocus,
-        undefined,
-        host.buildDurableProgressAnchor(),
-        host.fileStateTracker.getRecentFilePaths(5),
-      );
+      let summary = "";
+      try {
+        summary = await ctxMgr.compact(
+          session,
+          host.getProvider(),
+          mergedFocus,
+          undefined,
+          host.buildDurableProgressAnchor(),
+          host.fileStateTracker.getRecentFilePaths(5),
+        );
+      } finally {
+        const afterTokens = ctxMgr.buildPayload(session, schemas).estimatedTokens;
+        host.eventBus.emit({
+          type: "status_update",
+          state: "idle",
+          step: 0,
+          queueLength: 0,
+          usage: host.getReActLoop().getCumulativeUsage(),
+          contextTokens: afterTokens,
+          maxContextTokens: maxCtx,
+        });
+      }
       await host.getHookEngine().runSimpleEvent("PostCompact", {
-        session_id: host.getSession().sessionId,
+        session_id: session.sessionId,
         summary_length: summary.length,
       });
-      return summary;
+      const afterTokens = ctxMgr.buildPayload(session, schemas).estimatedTokens;
+      const savedPct = beforeTokens > 0 ? Math.max(0, Math.round(((beforeTokens - afterTokens) / beforeTokens) * 100)) : 0;
+      const userVisibleSummary = summary
+        .replace(/\n*=== Durable Progress Anchor[\s\S]*$/i, "")
+        .replace(/\n*<post-compact-files>[\s\S]*?<\/post-compact-files>/gi, "")
+        .replace(/\n*Full pre-compaction transcript on disk[\s\S]*$/i, "")
+        .trim();
+      const header =
+        beforeTokens > 0
+          ? `上下文压缩完成：${beforeTokens.toLocaleString()} → ${afterTokens.toLocaleString()} tokens（释放约 ${savedPct}% 窗口）`
+          : "上下文压缩完成";
+      return userVisibleSummary ? `${header}\n${userVisibleSummary}` : header;
     },
     getContextSummary: () => {
       const built = host.getContextManager().buildPayload(host.getSession(), host.getToolPipeline().getToolSchemas());

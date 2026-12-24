@@ -289,10 +289,19 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
   if (item.kind !== "notice") return null;
 
   const isCompactNotice =
-    !item.isError && /上下文(?:自动)?压缩完成|Compacted conversation|上下文已压缩/i.test(item.text);
+    !item.isError && /上下文(?:自动)?压缩完成|Compacted conversation|Compacted session:|上下文已压缩/i.test(item.text);
   if (isCompactNotice) {
     const isExpanded = Boolean(expandedCompactIds[item.id]);
-    const firstLine = item.text.split(/\r?\n/).find((l) => l.trim()) ?? "以上历史已自动压缩为上下文摘要";
+    const rawLines = item.text.split(/\r?\n/);
+    const rawFirst = rawLines.find((l) => l.trim())?.trim() ?? "";
+    const firstLine = /^Compacted session:?$/i.test(rawFirst) ? "上下文已压缩（点击查看摘要）" : rawFirst || "以上历史已自动压缩为上下文摘要";
+    const restRaw = rawLines.slice(rawLines.findIndex((l) => l.trim()) + 1).join("\n");
+    const cleanBody = restRaw
+      .replace(/\n*=== Durable Progress Anchor[\s\S]*$/i, "")
+      .replace(/\n*<post-compact-files>[\s\S]*?<\/post-compact-files>/gi, "")
+      .replace(/\n*Full pre-compaction transcript on disk[\s\S]*$/i, "")
+      .trim();
+    const hasDetails = cleanBody.length > 0;
     return (
       <TimelineItemBoundary itemId={item.id}>
         <div ref={(el) => registerItemNode(item.id, el)} className="my-2 select-none">
@@ -300,12 +309,14 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
             <span className="h-px flex-1 bg-[var(--dc-border)]" />
             <button
               type="button"
-              onClick={() => onToggleCompactExpanded(item.id)}
-              className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1 text-[11.5px] font-medium text-[var(--dc-text-2)] hover:border-[var(--dc-border-strong)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
+              onClick={() => hasDetails && onToggleCompactExpanded(item.id)}
+              className={`inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1 text-[11.5px] font-medium text-[var(--dc-text-2)] transition-colors ${
+                hasDetails ? "hover:border-[var(--dc-border-strong)] hover:text-[var(--dc-text)] cursor-pointer" : "cursor-default"
+              }`}
             >
               <Minimize2 className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
               <span className="truncate">{firstLine}</span>
-              {item.text.includes("\n") && (
+              {hasDetails && (
                 <ChevronDown
                   className={`h-3 w-3 shrink-0 text-[var(--dc-muted)] transition-transform ${isExpanded ? "rotate-180" : ""}`}
                 />
@@ -313,9 +324,9 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
             </button>
             <span className="h-px flex-1 bg-[var(--dc-border)]" />
           </div>
-          {isExpanded && item.text.includes("\n") && (
-            <div className="mt-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2.5 text-[12px] text-[var(--dc-text-2)]">
-              <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
+          {isExpanded && hasDetails && (
+            <div className="mt-2 max-h-[420px] overflow-y-auto rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-4 py-3 text-[12.5px] text-[var(--dc-text-2)] select-text">
+              <MarkdownView content={cleanBody} />
             </div>
           )}
         </div>

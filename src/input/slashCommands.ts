@@ -140,8 +140,13 @@ export async function handleSlashCommand(
       return { handled: true, output: "Started a fresh session." };
 
     case "compact": {
-      const summary = await ctx.compactSession(arg || undefined);
-      return { handled: true, output: `Compacted session:\n${summary}` };
+      const summary = (await ctx.compactSession(arg || undefined)).trim();
+      const output = /^上下文(?:自动)?压缩完成|^上下文已压缩/i.test(summary)
+        ? summary
+        : summary
+          ? `上下文压缩完成\n${summary}`
+          : "上下文压缩完成";
+      return { handled: true, output };
     }
 
     case "context": {

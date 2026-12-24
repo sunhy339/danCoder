@@ -41,6 +41,21 @@ it("keeps short history formatted at the virtualization threshold", () => {
   expect(renderHistory(20, false)).toContain("<strong>answer-0</strong>");
 });
 
+it("collapses /compact notices (both new Chinese header and legacy Compacted session) into a 1-line divider by default", () => {
+  const legacyText =
+    "Compacted session:\n1. Primary Request & Intent\nLong internal summary...\n=== Durable Progress Anchor (Authoritative) ===\n[Subagent State Awareness]\nFull pre-compaction transcript on disk: C:\\tmp\\session.jsonl";
+  const legacyHtml = renderHistory(0, false, { kind: "notice", id: "cmp1", text: legacyText });
+  expect(legacyHtml).toContain("上下文已压缩（点击查看摘要）");
+  expect(legacyHtml).not.toContain("Primary Request");
+  expect(legacyHtml).not.toContain("Durable Progress Anchor");
+
+  const nextText =
+    "上下文压缩完成：32,000 → 4,800 tokens（释放约 85% 窗口）\n1. Primary Request & Intent\nSummary body";
+  const nextHtml = renderHistory(0, false, { kind: "notice", id: "cmp2", text: nextText });
+  expect(nextHtml).toContain("上下文压缩完成：32,000 → 4,800 tokens（释放约 85% 窗口）");
+  expect(nextHtml).not.toContain("Primary Request");
+});
+
 it.skipIf(!process.env.CHAT_BENCH)("measures chat first render", () => {
   for (const turns of [10, 250]) {
     const samples: number[] = [];
