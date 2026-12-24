@@ -221,6 +221,7 @@ export class ReActLoop {
               stepLimit,
               activeModel: sharedState.activeModelOverride,
             });
+            if (wrap.usage) this.accumulateUsage(wrap.usage);
             if (wrap.text) finalText = wrap.text;
           }
           break;

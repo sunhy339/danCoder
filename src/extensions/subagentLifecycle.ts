@@ -431,6 +431,13 @@ export function revivePersistedSubagent(params: {
       ? undefined
       : (_paths, sig) =>
           runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => childFileTracker?.getRecentFilePaths(5) ?? [],
   );
 
   return {
@@ -439,6 +446,7 @@ export function revivePersistedSubagent(params: {
     task: persisted.task,
     readOnly,
     status: "done",
+    parentSessionDir: deps.getParentSessionDir(),
     worktreePath: worktreeExists ? persisted.worktreePath : undefined,
     branchName: persisted.branchName,
     worktreeMerged: persisted.worktreeMerged,

@@ -162,8 +162,10 @@ export async function runPostReplyStopGates(params: {
     return { action: "break", finalText: "" };
   }
 
-  // 3c. Deterministic Auto-Verification Sensor & Hard Verification Gate (up to 2 blocks)
+  // 3c. Deterministic Auto-Verification Sensor & Hard Verification Gate (up to 2 blocks; deferred while background subagents are active)
+  const bgActive = Boolean(deps.hasActiveBackgroundWork?.());
   if (
+    !bgActive &&
     state.codeFilesModified &&
     !state.verifiedAfterEdit &&
     state.verificationNudgeCount < 2 &&
@@ -232,7 +234,6 @@ export async function runPostReplyStopGates(params: {
     stepText.trim().length > 0 &&
     !isGenuineHandbackToUser(stepText)
   ) {
-    const bgActive = Boolean(deps.hasActiveBackgroundWork?.());
     const coalescedReminders: string[] = [];
     const coalescedNotices: string[] = [];
 
@@ -298,8 +299,9 @@ export async function runPostReplyStopGates(params: {
     }
   }
 
-  // 3e. Independent Read-Only Verifier Gate (fail-closed on unavailable / malformed / blocked)
+  // 3e. Independent Read-Only Verifier Gate (fail-closed; deferred while background subagents are active)
   if (
+    !bgActive &&
     config.autoVerify &&
     deps.runIndependentVerifier &&
     !state.verifierGateRan &&

@@ -620,12 +620,13 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     fs.mkdirSync(sessionDir, { recursive: true });
     const parentBus = new AgentEventBus();
     const parentGate = new PermissionGate("bypass", parentBus);
-    const notifications: string[] = [];
+    const notifications: Array<{ xml: string; parentSessionId?: string }> = [];
 
     const mockProvider: LLMProvider = {
       name: "mock-bg-notify",
       async *stream(): AsyncIterable<StreamChunk> {
         yield { type: "text_delta", delta: "Background audit found 0 issues." };
+        yield { type: "usage", usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } };
         yield { type: "done", finishReason: "stop" };
       },
     };
@@ -638,8 +639,8 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
       parentPermissionGate: parentGate,
       parentEventBus: parentBus,
       getParentSessionDir: () => sessionDir,
-      onBackgroundComplete: (xml) => {
-        notifications.push(xml);
+      onBackgroundComplete: (xml, info) => {
+        notifications.push({ xml, parentSessionId: info.parentSessionId });
       },
     });
 
@@ -662,9 +663,19 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     await check.execute({ agent_id: idMatch![1], wait: true }, ctx);
 
     expect(notifications).toHaveLength(1);
-    expect(notifications[0]).toContain("<task-notification>");
-    expect(notifications[0]).toContain(`<task-id>${idMatch![1]}</task-id>`);
-    expect(notifications[0]).toContain("<status>done</status>");
-    expect(notifications[0]).toContain("Background audit found 0 issues.");
+    expect(notifications[0].parentSessionId).toBe("session");
+    expect(notifications[0].xml).toContain("<task-notification>");
+    expect(notifications[0].xml).toContain(`<task-id>${idMatch![1]}</task-id>`);
+    expect(notifications[0].xml).toContain("<status>done</status>");
+    expect(notifications[0].xml).toContain("Background audit found 0 issues.");
+
+    // Background follow-up also fires onBackgroundComplete and avoids double-counting cumulative tokens
+    const follow = await runner.sendFollowUp(idMatch![1], "Double check edge cases", { background: true });
+    expect(follow.ok).toBe(true);
+    await check.execute({ agent_id: idMatch![1], wait: true }, ctx);
+    expect(notifications).toHaveLength(2);
+    expect(notifications[1].parentSessionId).toBe("session");
+    const summaryAfterFollow = runner.listSummaries().find((s) => s.id === idMatch![1]);
+    expect(summaryAfterFollow?.tokens).toBe(240);
   });
 });

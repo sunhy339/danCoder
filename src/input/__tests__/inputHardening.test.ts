@@ -7,6 +7,7 @@ import { trustWorkspace } from "../../core/workspaceTrust.js";
 import { AgentController } from "../agentController.js";
 import { loadConfig } from "../configLoader.js";
 import { quoteShellArg } from "../harnessSensors.js";
+import { scheduleControllerBackgroundWakeup, type ControllerTurnRuntimeHost } from "../controllerTurnRuntime.js";
 import { handleSlashCommand, type SlashCommandContext } from "../slashCommands.js";
 
 function makeTestConfig(dir: string): DanCoderConfig {
@@ -283,5 +284,22 @@ describe("slashCommands $ARGUMENTS replacement & hardening", () => {
     expect(notices.some((n) => n.includes("Workspace trust status"))).toBe(true);
 
     ctrl.dispose();
+  });
+
+  it("isolates background <task-notification> wakeups to their originating session", async () => {
+    const steerQueue = [
+      { text: "<task-notification><task-id>sub_a</task-id></task-notification>", sessionId: "session-A" },
+    ];
+    const fakeHost = {
+      state: { running: false, bgWakeupTimer: null, steerQueue },
+      getSubagentRunner: () => ({ hasRunningSubagents: () => false }),
+      getSession: () => ({ sessionId: "session-B" }),
+    } as unknown as ControllerTurnRuntimeHost;
+
+    scheduleControllerBackgroundWakeup(fakeHost);
+    await new Promise((r) => setTimeout(r, 320));
+    // Must NOT drain or execute session-A's notification while session-B is active
+    expect(steerQueue).toHaveLength(1);
+    expect(steerQueue[0]!.sessionId).toBe("session-A");
   });
 });

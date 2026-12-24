@@ -64,7 +64,7 @@ export interface SubagentDependencies {
   /** Optional callback invoked once when a background subagent reaches a terminal state (done/error/aborted). */
   onBackgroundComplete?: (
     notificationXml: string,
-    info: { agentId: string; role: string; status: SubagentRecord["status"] },
+    info: { agentId: string; role: string; status: SubagentRecord["status"]; parentSessionId?: string },
   ) => void;
 }
 
@@ -274,7 +274,7 @@ export class SubagentRunner {
       Promise.resolve().then(async () => {
         try {
           const res = await rec.loop.runTurn(rec.session, message, ac.signal);
-          rec.tokens += res.usage.totalTokens;
+          rec.tokens = Math.max(rec.tokens, res.usage.totalTokens);
           rec.finishedAt = Date.now();
           rec.status = res.aborted ? "aborted" : "done";
           const text = res.finalText.trim() || extractFallbackAssistantText(rec.session);
@@ -291,12 +291,44 @@ export class SubagentRunner {
           queueMicrotask(() => this.queue.drain());
           options?.abortSignal?.removeEventListener("abort", onAbort);
           this.persistIndex(rec.parentSessionDir);
-          void this.autonomousCoordinator.onTurnFinished({
-            agentId,
-            role: rec.role,
-            status: rec.status === "running" ? "done" : rec.status,
-            lastOutput: rec.lastOutput,
-          });
+          const terminalStatus = rec.status === "running" ? "done" : rec.status;
+          const terminalOutput = rec.lastOutput;
+          const parentSessionId = rec.parentSessionDir ? path.basename(rec.parentSessionDir) || undefined : undefined;
+          try {
+            await Promise.race([
+              this.autonomousCoordinator.onTurnFinished({
+                agentId,
+                role: rec.role,
+                status: terminalStatus,
+                lastOutput: terminalOutput,
+              }),
+              new Promise<void>((resolve) => setTimeout(resolve, 50)),
+            ]);
+          } catch {
+            // autonomous coordinator errors must not break follow-up completion
+          }
+          if (options?.background && this.deps.onBackgroundComplete) {
+            const preview = (terminalOutput || "(no output)").trim().slice(0, 1200);
+            const xml = [
+              "<task-notification>",
+              `  <task-id>${agentId}</task-id>`,
+              `  <role>${rec.role}</role>`,
+              `  <status>${terminalStatus}</status>`,
+              `  <tokens>${rec.tokens}</tokens>`,
+              `  <summary>${preview}</summary>`,
+              "</task-notification>",
+            ].join("\n");
+            try {
+              this.deps.onBackgroundComplete(xml, {
+                agentId,
+                role: rec.role,
+                status: terminalStatus,
+                parentSessionId,
+              });
+            } catch {
+              // notification callback must not fail subagent cleanup
+            }
+          }
         }
       }),
     );
@@ -318,6 +350,7 @@ export class SubagentRunner {
   }
 
   hasRunningSubagents(): boolean {
+    if (this.autonomousCoordinator.hasPendingActivity()) return true;
     for (const rec of this.agents.values()) {
       if (rec.status === "running") return true;
     }

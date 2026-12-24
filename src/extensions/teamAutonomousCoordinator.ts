@@ -73,6 +73,7 @@ export class TeamAutonomousCoordinator {
   private readonly wakingAgents = new Set<string>();
   private readonly spawningOwners = new Set<string>();
   private readonly idleNotifiedAgents = new Set<string>();
+  private pendingTurnHooks = 0;
   private readonly unsubscribe: () => void;
 
   constructor(private readonly runtime: AutonomousTeammateRuntime) {
@@ -160,6 +161,10 @@ export class TeamAutonomousCoordinator {
     return this.exitedAgents.has(agentId);
   }
 
+  hasPendingActivity(): boolean {
+    return this.wakingAgents.size > 0 || this.spawningOwners.size > 0 || this.pendingTurnHooks > 0;
+  }
+
   /**
    * Called whenever a background subagent finishes a turn (done / error / aborted).
    */
@@ -173,70 +178,76 @@ export class TeamAutonomousCoordinator {
     const { agentId, status, lastOutput } = info;
     if (this.exitedAgents.has(agentId)) return;
 
-    // 0. Sync any owned `in_progress` board tasks with this turn's terminal status so the board
-    //    never stays stuck in `in_progress` after a teammate finishes, errors, or is aborted.
-    const ownedInProgress = this.runtime.teamHub
-      .listTasks()
-      .filter((t) => t.owner === agentId && t.status === "in_progress");
-    const looksBlockedOrIncomplete = status === "done" && hasBlockingOrUnfinishedOutput(lastOutput);
-    if (ownedInProgress.length > 0) {
-      const brief = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
-      for (const t of ownedInProgress) {
-        if (status === "done" && !looksBlockedOrIncomplete) {
-          this.runtime.teamHub.updateTask(
-            t.id,
-            { status: "done", note: t.note || brief || "子代理执行完成（自动同步）" },
-            agentId,
-          );
-        } else if (status === "error" || looksBlockedOrIncomplete) {
-          this.runtime.teamHub.updateTask(
-            t.id,
-            {
-              status: "blocked",
-              note: looksBlockedOrIncomplete
-                ? `子代理输出含阻塞/未完成信号，已拒绝自动标为 done：${brief || "(empty)"}`
-                : brief || "子代理执行出错",
-            },
-            agentId,
-          );
-        } else {
-          this.runtime.teamHub.updateTask(
-            t.id,
-            { status: "pending", note: "子代理已中止，等待恢复或改派" },
-            agentId,
-          );
+    this.pendingTurnHooks += 1;
+    try {
+      // 0. Sync any owned `in_progress` board tasks with this turn's terminal status so the board
+      //    never stays stuck in `in_progress` after a teammate finishes, errors, or is aborted.
+      const agentIdLower = agentId.toLowerCase();
+      const ownedInProgress = this.runtime.teamHub
+        .listTasks()
+        .filter((t) => t.owner?.trim().toLowerCase() === agentIdLower && t.status === "in_progress");
+      const looksBlockedOrIncomplete = status === "done" && hasBlockingOrUnfinishedOutput(lastOutput);
+      if (ownedInProgress.length > 0) {
+        const brief = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+        for (const t of ownedInProgress) {
+          if (status === "done" && !looksBlockedOrIncomplete) {
+            this.runtime.teamHub.updateTask(
+              t.id,
+              { status: "done", note: t.note || brief || "子代理执行完成（自动同步）" },
+              agentId,
+            );
+          } else if (status === "error" || looksBlockedOrIncomplete) {
+            this.runtime.teamHub.updateTask(
+              t.id,
+              {
+                status: "blocked",
+                note: looksBlockedOrIncomplete
+                  ? `子代理输出含阻塞/未完成信号，已拒绝自动标为 done：${brief || "(empty)"}`
+                  : brief || "子代理执行出错",
+              },
+              agentId,
+            );
+          } else {
+            this.runtime.teamHub.updateTask(
+              t.id,
+              { status: "pending", note: "子代理已中止，等待恢复或改派" },
+              agentId,
+            );
+          }
         }
       }
+
+      // 1. If unread mailbox messages arrived during the turn, seamlessly run the next turn without going idle
+      if (status === "done") {
+        const wokeByMail = await this.tryWakeForInbox(agentId);
+        if (wokeByMail) return;
+
+        // 2. Otherwise check if any unlocked ready task can be auto-claimed (only if agent already participated on board)
+        const wokeByTask = await this.tryAutoClaimAndWake(agentId);
+        if (wokeByTask) return;
+      }
+
+      // 3. Transition to idle and send edge-triggered idle_notification to coordinator
+      if (this.idleNotifiedAgents.has(agentId)) return;
+      this.idleNotifiedAgents.add(agentId);
+
+      const idleReason =
+        status === "error" ? "failed" : status === "aborted" ? "interrupted" : "available";
+      const snippet = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
+      this.runtime.teamHub.postMessage({
+        from: agentId,
+        to: "coordinator",
+        topic: "idle",
+        summary: `${idleReason}${snippet ? `: ${snippet.slice(0, 60)}` : ""}`,
+        protocolType: "idle_notification",
+        body:
+          idleReason === "available"
+            ? `进入待命，等待新任务 · available${snippet ? `\n摘要：${snippet}` : ""}`
+            : `回合结束 · ${idleReason}${snippet ? `\n详情：${snippet}` : ""}`,
+      });
+    } finally {
+      this.pendingTurnHooks = Math.max(0, this.pendingTurnHooks - 1);
     }
-
-    // 1. If unread mailbox messages arrived during the turn, seamlessly run the next turn without going idle
-    if (status === "done") {
-      const wokeByMail = await this.tryWakeForInbox(agentId);
-      if (wokeByMail) return;
-
-      // 2. Otherwise check if any unlocked ready task can be auto-claimed (only if agent already participated on board)
-      const wokeByTask = await this.tryAutoClaimAndWake(agentId);
-      if (wokeByTask) return;
-    }
-
-    // 3. Transition to idle and send edge-triggered idle_notification to coordinator
-    if (this.idleNotifiedAgents.has(agentId)) return;
-    this.idleNotifiedAgents.add(agentId);
-
-    const idleReason =
-      status === "error" ? "failed" : status === "aborted" ? "interrupted" : "available";
-    const snippet = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
-    this.runtime.teamHub.postMessage({
-      from: agentId,
-      to: "coordinator",
-      topic: "idle",
-      summary: `${idleReason}${snippet ? `: ${snippet.slice(0, 60)}` : ""}`,
-      protocolType: "idle_notification",
-      body:
-        idleReason === "available"
-          ? `进入待命，等待新任务 · available${snippet ? `\n摘要：${snippet}` : ""}`
-          : `回合结束 · ${idleReason}${snippet ? `\n详情：${snippet}` : ""}`,
-    });
   }
 
   private async tryWakeForInbox(agentId: string): Promise<boolean> {
@@ -272,9 +283,10 @@ export class TeamAutonomousCoordinator {
     if (!this.runtime.canWakeAgent(agentId)) return false;
 
     // Safety gate (matches cc-haha `claimNextInProcessTask`): only auto-claim once this agent has been assigned/owned a task
+    const agentIdLower = agentId.toLowerCase();
     const hasBoardHistory = this.runtime.teamHub
       .listTasks()
-      .some((t) => t.owner === agentId);
+      .some((t) => t.owner?.trim().toLowerCase() === agentIdLower);
     if (!hasBoardHistory) return false;
 
     const claimed = this.runtime.teamHub.claimNextAvailableTask(agentId);

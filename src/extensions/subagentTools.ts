@@ -302,6 +302,13 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                 : [];
             },
             readOnly ? undefined : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            () => childFileTracker?.getRecentFilePaths(5) ?? [],
           );
 
           const nowStart = Date.now();
@@ -493,28 +500,45 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               queueMicrotask(() => queue.drain());
               if (!args.background) {
                 ctx.abortSignal?.removeEventListener("abort", onParentAbort);
-              } else if (!record.notified && deps.onBackgroundComplete) {
+              } else if (!record.notified) {
                 record.notified = true;
-                const preview = (record.lastOutput || "(no output)").trim().slice(0, 1200);
-                const xml = [
-                  "<task-notification>",
-                  `  <task-id>${agentId}</task-id>`,
-                  `  <role>${args.role}</role>`,
-                  `  <status>${record.status}</status>`,
-                  `  <tokens>${record.tokens}</tokens>`,
-                  `  <summary>${preview}</summary>`,
-                  "</task-notification>",
-                ].join("\n");
+                const terminalStatus = record.status === "running" ? "done" : record.status;
+                const terminalOutput = record.lastOutput;
+                const parentSessionId = path.basename(birthParentSessionDir) || undefined;
                 try {
-                  deps.onBackgroundComplete(xml, { agentId, role: args.role, status: record.status });
-                  void autonomousCoordinator.onTurnFinished({
-                    agentId,
-                    role: args.role,
-                    status: record.status === "running" ? "done" : record.status,
-                    lastOutput: record.lastOutput,
-                  });
+                  await Promise.race([
+                    autonomousCoordinator.onTurnFinished({
+                      agentId,
+                      role: args.role,
+                      status: terminalStatus,
+                      lastOutput: terminalOutput,
+                    }),
+                    new Promise<void>((resolve) => setTimeout(resolve, 50)),
+                  ]);
                 } catch {
-                  // notification callback must not fail subagent cleanup
+                  // autonomous coordinator errors must not break cleanup
+                }
+                if (deps.onBackgroundComplete) {
+                  const preview = (terminalOutput || "(no output)").trim().slice(0, 1200);
+                  const xml = [
+                    "<task-notification>",
+                    `  <task-id>${agentId}</task-id>`,
+                    `  <role>${args.role}</role>`,
+                    `  <status>${terminalStatus}</status>`,
+                    `  <tokens>${record.tokens}</tokens>`,
+                    `  <summary>${preview}</summary>`,
+                    "</task-notification>",
+                  ].join("\n");
+                  try {
+                    deps.onBackgroundComplete(xml, {
+                      agentId,
+                      role: args.role,
+                      status: terminalStatus,
+                      parentSessionId,
+                    });
+                  } catch {
+                    // notification callback must not fail subagent cleanup
+                  }
                 }
               }
               void deps.hookEngine.runSimpleEvent("SubagentStop", {

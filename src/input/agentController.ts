@@ -286,8 +286,11 @@ export class AgentController {
       fileStateTracker: this.fileStateTracker,
       skillLoader: this.skillLoader,
       isTeamModeEnabled: () => this.agentTeamEnabled,
-      onBackgroundComplete: (notificationXml) => {
-        this.turnState.steerQueue.push({ text: notificationXml });
+      onBackgroundComplete: (notificationXml, info) => {
+        this.turnState.steerQueue.push({
+          text: notificationXml,
+          sessionId: info.parentSessionId || this.session.sessionId,
+        });
         scheduleControllerBackgroundWakeup(this.adapters.turnHost);
       },
     });

@@ -463,4 +463,79 @@ describe("ReActLoop fail-closed verification state machine", () => {
       ]),
     ).toBe(true);
   });
+
+  it("defers auto-verification and independent verifier while background subagents are active, and records step-limit wrap-up usage", async () => {
+    const { config, dir } = makeTempConfig({ autoVerify: true });
+    try {
+      // 1. Background subagent active -> stop gates defer cleanly without blocking coordinator yield
+      const bus1 = new AgentEventBus();
+      const ctx1 = new ContextManager(config);
+      const session1 = new SessionStore(dir, dir, "test-model", "bg-defer");
+      let sensorCalls = 0;
+      let verifierCalls = 0;
+      const p1 = makeScriptedProvider([
+        [
+          { type: "tool_call_delta", index: 0, id: "e1", name: "edit_file", argumentsDelta: JSON.stringify({ path: "src/types.ts", old_string: "a", new_string: "b" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [{ type: "text_delta", delta: "等待后台队友完成。" }, { type: "done", finishReason: "stop" }],
+      ]);
+      const pipe: ToolPipelineExecutor = {
+        getToolSchemas: () => [],
+        executeBatch: async (b: ToolCallBatch) => ({
+          turnId: b.turnId,
+          step: b.step,
+          results: b.calls.map((c) => ({ callId: c.id, toolName: c.name, content: "ok", isError: false, durationMs: 1 })),
+        }),
+      };
+      const loop1 = new ReActLoop(
+        config,
+        ctx1,
+        p1,
+        pipe,
+        bus1,
+        () => [],
+        () => 0,
+        undefined,
+        async () => { sensorCalls += 1; return { ran: true, command: "npm test", passed: false, exitCode: 1, output: "fail" }; },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => { verifierCalls += 1; return { passed: false, summary: "blocked", blockingIssues: ["x"] }; },
+        () => true,
+      );
+      const res1 = await loop1.runTurn(session1, "edit contract and wait", new AbortController().signal);
+      expect(res1.finalText).toBe("等待后台队友完成。");
+      expect(sensorCalls).toBe(0);
+      expect(verifierCalls).toBe(0);
+
+      // 2. Step-limit wrap-up accumulates its usage into loop cumulative usage
+      const bus2 = new AgentEventBus();
+      bus2.subscribe((ev) => {
+        if (ev.type === "ask_continue") ev.resolve({ continueRunning: false });
+      });
+      const cfg2 = { ...config, maxStepsPerTurn: 1, autoVerify: false };
+      const ctx2 = new ContextManager(cfg2);
+      const session2 = new SessionStore(dir, dir, "test-model", "wrap-usage");
+      const p2 = makeScriptedProvider([
+        [
+          { type: "tool_call_delta", index: 0, id: "r1", name: "read_file", argumentsDelta: JSON.stringify({ path: "src/app.ts" }) },
+          { type: "usage", usage: { promptTokens: 50, completionTokens: 10, totalTokens: 60 } },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [
+          { type: "text_delta", delta: "Wrap-up summary." },
+          { type: "usage", usage: { promptTokens: 80, completionTokens: 20, totalTokens: 100 } },
+          { type: "done", finishReason: "stop" },
+        ],
+      ]);
+      const loop2 = new ReActLoop(cfg2, ctx2, p2, pipe, bus2, () => [], () => 0);
+      const res2 = await loop2.runTurn(session2, "inspect app", new AbortController().signal);
+      expect(res2.finalText).toBe("Wrap-up summary.");
+      expect(res2.usage.totalTokens).toBe(160);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

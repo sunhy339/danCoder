@@ -245,24 +245,28 @@ export class ContextManager {
     // reusing a frozen cutoff on later turns never retroactively mutates an already-cached prefix
     // when a file is re-read later in the session.
     const readCallPathById = new Map<string, string>();
+    const writeCallPathById = new Map<string, string>();
     const latestReadIdxByPath = new Map<string, number>();
+    const latestWriteIdxByPath = new Map<string, number>();
     for (let i = 0; i < effectiveScanLimit; i++) {
       const m = messages[i];
       if (m.role === "assistant" && m.toolCalls) {
         for (const tc of m.toolCalls) {
-          if (
-            resolveCanonicalToolName(tc.name) === "read_file" &&
-            tc.arguments &&
-            typeof tc.arguments === "object"
-          ) {
+          const canon = resolveCanonicalToolName(tc.name);
+          if ((canon === "read_file" || canon === "write_file") && tc.arguments && typeof tc.arguments === "object") {
             const a = tc.arguments as Record<string, unknown>;
             const p = String(a.path ?? a.file_path ?? a.filepath ?? a.filePath ?? "").trim();
-            if (p) readCallPathById.set(tc.id, p);
+            if (p) (canon === "read_file" ? readCallPathById : writeCallPathById).set(tc.id, p);
           }
         }
-      } else if (m.role === "tool" && m.toolName === "read_file" && m.toolCallId) {
-        const p = readCallPathById.get(m.toolCallId);
-        if (p) latestReadIdxByPath.set(p, i);
+      } else if (m.role === "tool" && m.toolCallId) {
+        if (m.toolName === "read_file") {
+          const p = readCallPathById.get(m.toolCallId);
+          if (p) latestReadIdxByPath.set(p, i);
+        } else if (m.toolName === "write_file" && !m.isError) {
+          const p = writeCallPathById.get(m.toolCallId);
+          if (p) latestWriteIdxByPath.set(p, i);
+        }
       }
     }
 
@@ -272,15 +276,17 @@ export class ContextManager {
         if (msg.toolName && !MICRO_COMPACTABLE_TOOLS.has(msg.toolName)) {
           return msg;
         }
-        // Deduplicate superseded read_file output when the same file was read again later
+        // Deduplicate superseded read_file output when the same file was re-read or overwritten later
         if (msg.toolName === "read_file" && msg.toolCallId && msg.content.length > 200) {
           const p = readCallPathById.get(msg.toolCallId);
-          const latestIdx = p ? latestReadIdxByPath.get(p) : undefined;
-          if (p && latestIdx !== undefined && latestIdx > idx) {
+          const latestReadIdx = p ? latestReadIdxByPath.get(p) : undefined;
+          const latestWriteIdx = p ? latestWriteIdxByPath.get(p) : undefined;
+          if (p && ((latestReadIdx !== undefined && latestReadIdx > idx) || (latestWriteIdx !== undefined && latestWriteIdx > idx))) {
+            const reason = latestWriteIdx !== undefined && latestWriteIdx > (latestReadIdx ?? -1) ? "overwritten" : "re-read";
             compactedCount += 1;
             return {
               ...msg,
-              content: `[Superseded read_file(${p}): file was re-read later in this session (${msg.content.length} chars omitted)]`,
+              content: `[Superseded read_file(${p}): file was ${reason} later in this session (${msg.content.length} chars omitted)]`,
             };
           }
         }
@@ -478,8 +484,8 @@ export class ContextManager {
         })
         .join("\n\n");
 
-    const buildSummaryRequest = (transcriptText: string): LLMRequestPayload => ({
-      model: this.config.fastModel || this.config.model,
+    const buildSummaryRequest = (transcriptText: string, summaryModel: string): LLMRequestPayload => ({
+      model: summaryModel,
       reasoningEffort: "none",
       stablePrefix: [
         "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.",
@@ -518,41 +524,44 @@ export class ContextManager {
     };
 
     const perMsgLimits = [1500, 900, 500, 300];
-    let currentSlice = active;
+    const summaryModels =
+      this.config.fastModel && this.config.fastModel !== this.config.model
+        ? [this.config.fastModel, this.config.model]
+        : [this.config.model];
     let rawSummary = "";
+    let lastCompactErr: unknown;
 
-    for (let attempt = 0; attempt <= MAX_COMPACT_PTL_RETRIES; attempt++) {
-      if (abortSignal?.aborted) {
-        throw new Error("Compaction aborted.");
-      }
-      const perMsgLimit = perMsgLimits[Math.min(attempt, perMsgLimits.length - 1)];
-      try {
-        rawSummary = await streamSummary(
-          buildSummaryRequest(buildTranscript(currentSlice, perMsgLimit)),
-        );
-        break;
-      } catch (err) {
-        if (abortSignal?.aborted) {
-          throw err;
-        }
-        if (err instanceof ContextLengthExceededError && attempt < MAX_COMPACT_PTL_RETRIES) {
-          const groups = groupMessagesByApiRound(currentSlice);
-          if (groups.length >= 2) {
-            const dropGroups = Math.min(
-              groups.length - 1,
-              Math.max(1, Math.floor(groups.length * 0.35)),
-            );
-            currentSlice = groups.slice(dropGroups).flat();
-            continue;
+    for (let mIdx = 0; mIdx < summaryModels.length; mIdx++) {
+      const summaryModel = summaryModels[mIdx];
+      let currentSlice = active;
+      rawSummary = "";
+      lastCompactErr = undefined;
+      for (let attempt = 0; attempt <= MAX_COMPACT_PTL_RETRIES; attempt++) {
+        if (abortSignal?.aborted) throw new Error("Compaction aborted.");
+        const perMsgLimit = perMsgLimits[Math.min(attempt, perMsgLimits.length - 1)];
+        try {
+          rawSummary = await streamSummary(buildSummaryRequest(buildTranscript(currentSlice, perMsgLimit), summaryModel));
+          break;
+        } catch (err) {
+          if (abortSignal?.aborted) throw err;
+          if (err instanceof ContextLengthExceededError && attempt < MAX_COMPACT_PTL_RETRIES) {
+            const groups = groupMessagesByApiRound(currentSlice);
+            if (groups.length >= 2) {
+              const dropGroups = Math.min(groups.length - 1, Math.max(1, Math.floor(groups.length * 0.35)));
+              currentSlice = groups.slice(dropGroups).flat();
+              continue;
+            }
+            if (currentSlice.length > 2) {
+              currentSlice = currentSlice.slice(Math.max(1, Math.floor(currentSlice.length * 0.35)));
+              continue;
+            }
           }
-          if (currentSlice.length > 2) {
-            const dropCount = Math.max(1, Math.floor(currentSlice.length * 0.35));
-            currentSlice = currentSlice.slice(dropCount);
-            continue;
-          }
+          lastCompactErr = err;
+          break;
         }
-        throw err;
       }
+      if (extractStructuredCompactSummary(rawSummary)) break;
+      if (mIdx === summaryModels.length - 1 && lastCompactErr) throw lastCompactErr;
     }
 
     if (abortSignal?.aborted) throw new Error("Compaction aborted.");

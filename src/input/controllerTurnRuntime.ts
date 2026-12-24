@@ -100,11 +100,15 @@ export function scheduleControllerBackgroundWakeup(host: ControllerTurnRuntimeHo
   state.bgWakeupTimer = setTimeout(() => {
     state.bgWakeupTimer = null;
     if (state.running || host.getSubagentRunner().hasRunningSubagents()) return;
+    const currentSessionId = host.getSession().sessionId;
     const notifications: string[] = [];
     const remaining: SteerQueueEntry[] = [];
     for (const item of state.steerQueue) {
-      if (item.text.includes("<task-notification>")) notifications.push(item.text);
-      else remaining.push(item);
+      if (item.text.includes("<task-notification>") && (!item.sessionId || item.sessionId === currentSessionId)) {
+        notifications.push(item.text);
+      } else {
+        remaining.push(item);
+      }
     }
     if (notifications.length === 0) return;
     state.steerQueue = remaining;
@@ -113,7 +117,7 @@ export function scheduleControllerBackgroundWakeup(host: ControllerTurnRuntimeHo
       kind: "steer",
       content: notifications.join("\n\n"),
       attachments: [],
-      sessionId: host.getSession().sessionId,
+      sessionId: currentSessionId,
       timestamp: Date.now(),
     };
     void executeControllerEnvelope(host, envelope).catch(() => {});

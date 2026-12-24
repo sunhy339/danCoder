@@ -285,6 +285,13 @@ describe("TeamAutonomousCoordinator (cc-haha autonomous teammate loop)", () => {
     // Member model override normalizes @mention & case
     hub.setMemberModel("@Verifier", "gpt-6-fast");
     expect(hub.getMemberModel("verifier")).toBe("gpt-6-fast");
+
+    // Case-insensitive owner match syncs in_progress task to done on turn finish
+    const mixedTask = hub.createTask({ title: "Case check", owner: "RedTeam" });
+    hub.updateTask(mixedTask.id, { status: "in_progress" }, "RedTeam");
+    await coord.onTurnFinished({ agentId: "redteam", role: "Code-Reviewer", status: "done", lastOutput: "All good." });
+    expect(hub.listTasks().find((t) => t.id === mixedTask.id)?.status).toBe("done");
+    expect(coord.hasPendingActivity()).toBe(false);
     coord.dispose();
   });
 });

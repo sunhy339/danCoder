@@ -550,4 +550,46 @@ describe("File #09 Deep Audit Fixes (sessionMemoryCompact.ts + prompt.ts)", () =
     expect(summary).toContain(session.jsonlPath);
     expect(summary).toContain("resume directly from where you left off");
   });
+
+  it("falls back to main model when fastModel compaction fails and marks read_file superseded by write_file", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    config.model = "main-strong-model";
+    config.fastModel = "tiny-fast-model";
+    const cm = new ContextManager(config);
+    const session = new SessionStore(sessionsDir, root, config.model);
+    session.appendMessage({ role: "user", content: "build feature" });
+    session.appendMessage({ role: "assistant", content: "working" });
+    session.appendMessage({ role: "user", content: "keep going" });
+
+    const seenModels: string[] = [];
+    const provider: LLMProvider = {
+      name: "mock-fast-fallback",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        seenModels.push(payload.model);
+        if (payload.model === "tiny-fast-model") {
+          throw new Error("HTTP 429 fastModel overloaded");
+        }
+        yield { type: "text_delta", delta: "<summary>Recovered via main model</summary>" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+    const summary = await cm.compact(session, provider);
+    expect(seenModels).toEqual(["tiny-fast-model", "main-strong-model"]);
+    expect(summary).toContain("Recovered via main model");
+
+    const oldBody = "const legacy = 1;\n".repeat(30);
+    const micro = cm.microCompactMessages(
+      [
+        { role: "user", content: "rewrite app.ts" },
+        { role: "assistant", content: "", toolCalls: [{ id: "r1", name: "read_file", arguments: { path: "src/app.ts" } }] },
+        { role: "tool", toolCallId: "r1", toolName: "read_file", content: oldBody },
+        { role: "assistant", content: "", toolCalls: [{ id: "w1", name: "write_file", arguments: { path: "src/app.ts", content: "export const v = 2;" } }] },
+        { role: "tool", toolCallId: "w1", toolName: "write_file", content: "wrote src/app.ts" },
+        { role: "assistant", content: "done" },
+      ],
+      1,
+      600,
+    );
+    expect(micro.messages[2].content).toContain("Superseded read_file(src/app.ts): file was overwritten later");
+  });
 });
