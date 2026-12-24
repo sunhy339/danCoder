@@ -213,15 +213,16 @@ export function buildOnlineArtifactTools(params: {
     },
   };
 
-  const generateImageTool: ToolDefinition<{ prompt: string; size?: string; file_name?: string }> = {
+  const generateImageTool: ToolDefinition<{ prompt: string; size?: string; model?: string; file_name?: string }> = {
     name: "generate_image",
     description:
-      "Generate a real AI image from a text prompt using the configured image generation model (OpenAI / Gemini / custom image API) and automatically send the generated image directly into the user's IM chat. If AI image generation is not enabled in Settings yet, this returns a clear hint so you can immediately fall back to `render_visual_image`.",
+      "Generate a real AI image from a text prompt using the configured image generation model (OpenAI / Gemini / custom image API) and automatically send the generated image directly into the user's IM chat. Supports optional `model` override when the user explicitly names an image model. If AI image generation is not enabled in Settings yet, this returns a clear hint so you can immediately fall back to `render_visual_image`.",
     readOnly: false,
     riskLevel: "safe",
     schema: z.object({
       prompt: z.string().min(1),
       size: z.string().optional(),
+      model: z.string().optional(),
       file_name: z.string().optional(),
     }),
     jsonSchema: {
@@ -229,6 +230,7 @@ export function buildOnlineArtifactTools(params: {
       properties: {
         prompt: { type: "string", description: "Detailed visual description of the image to generate" },
         size: { type: "string", description: "Optional dimensions, e.g. 1024x1024, 1536x1024, 1024x1536" },
+        model: { type: "string", description: "Optional image model ID override when user specifies a model (e.g. dall-e-3, gpt-image-1, gemini-2.5-flash-image-preview)" },
         file_name: { type: "string", description: "Optional output filename, e.g. cyberpunk-cat.png" },
       },
       required: ["prompt"],
@@ -244,7 +246,7 @@ export function buildOnlineArtifactTools(params: {
       ensureRunDir();
       const fileName = sanitizeArtifactFileName(args.file_name || `generated-${Date.now()}.png`, ".png");
       const res = await nativeImageTool.execute(
-        { prompt: args.prompt, size: args.size, output_path: fileName },
+        { prompt: args.prompt, size: args.size, model: args.model, output_path: fileName },
         { ...ctx, workspaceRoot: runDir },
       );
       if (res.isError) {

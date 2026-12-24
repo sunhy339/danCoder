@@ -98,6 +98,15 @@ export interface ImBotCallbacks {
     },
   ) => Promise<string>;
   resolvePendingApproval?: (callId: string, decision: "allow" | "deny") => boolean;
+  listModels?: () => Promise<{ current: string; models: string[] }> | { current: string; models: string[] };
+  switchModel?: (model: string) => Promise<string> | string;
+  getEffort?: () => string;
+  switchEffort?: (effort: string) => Promise<string> | string;
+  getPermissionMode?: () => string;
+  switchPermissionMode?: (mode: string) => Promise<string> | string;
+  compactSession?: (focus?: string) => Promise<string> | string;
+  getCostText?: () => Promise<string> | string;
+  toggleTeamMode?: (arg?: string) => Promise<string> | string;
 }
 
 export const DEFAULT_IM_CONFIG: ImBotConfig = {

@@ -3,7 +3,11 @@ import { proxyFetch } from "../core/proxyFetch.js";
 import {
   buildFeishuApprovalCard,
   buildFeishuCard,
+  buildFeishuCostCard,
+  buildFeishuEffortCard,
   buildFeishuHelpCard,
+  buildFeishuModeCard,
+  buildFeishuModelCard,
   buildFeishuProgressCard,
   buildFeishuReplyCardForCommand,
   buildFeishuStatusCard,
@@ -165,10 +169,46 @@ export class ImFeishuChannel {
             const wsCard = buildFeishuWorkspacesCard(this.host.callbacks.listWorkspacesText?.() ?? msg, this.host.callbacks.listWorkspaces?.());
             return { toast: { type: "success", content: msg.slice(0, 60) }, card: { type: "raw", data: wsCard } };
           }
+          if (val.kind === "switch_model" && val.target && this.host.callbacks.switchModel) {
+            const msg = await this.host.callbacks.switchModel(val.target);
+            const info = this.host.callbacks.listModels ? await this.host.callbacks.listModels() : { current: val.target, models: [val.target] };
+            return { toast: { type: "success", content: msg.slice(0, 60) }, card: { type: "raw", data: buildFeishuModelCard(info.current, info.models) } };
+          }
+          if (val.kind === "switch_effort" && val.target && this.host.callbacks.switchEffort) {
+            const msg = await this.host.callbacks.switchEffort(val.target);
+            const cur = this.host.callbacks.getEffort?.() ?? val.target;
+            return { toast: { type: "success", content: msg.slice(0, 60) }, card: { type: "raw", data: buildFeishuEffortCard(cur) } };
+          }
+          if (val.kind === "switch_mode" && val.target && this.host.callbacks.switchPermissionMode) {
+            const msg = await this.host.callbacks.switchPermissionMode(val.target);
+            const cur = this.host.callbacks.getPermissionMode?.() ?? val.target;
+            return { toast: { type: "success", content: msg.slice(0, 60) }, card: { type: "raw", data: buildFeishuModeCard(cur) } };
+          }
           if (val.kind === "cmd" && val.cmd) {
             if (val.cmd === "/status") return { card: { type: "raw", data: buildFeishuStatusCard(this.host.callbacks.getStatusText()) } };
             if (val.cmd === "/ws") {
               return { card: { type: "raw", data: buildFeishuWorkspacesCard(this.host.callbacks.listWorkspacesText?.() ?? "", this.host.callbacks.listWorkspaces?.()) } };
+            }
+            if (val.cmd === "/model" && this.host.callbacks.listModels) {
+              const info = await this.host.callbacks.listModels();
+              return { card: { type: "raw", data: buildFeishuModelCard(info.current, info.models) } };
+            }
+            if (val.cmd === "/effort") {
+              return { card: { type: "raw", data: buildFeishuEffortCard(this.host.callbacks.getEffort?.() ?? "medium") } };
+            }
+            if (val.cmd === "/mode") {
+              return { card: { type: "raw", data: buildFeishuModeCard(this.host.callbacks.getPermissionMode?.() ?? "default") } };
+            }
+            if (val.cmd === "/cost") {
+              const costText = this.host.callbacks.getCostText ? await this.host.callbacks.getCostText() : "暂无费用统计。";
+              return { card: { type: "raw", data: buildFeishuCostCard(costText) } };
+            }
+            if (val.cmd === "/compact" && this.host.callbacks.compactSession) {
+              const msg = await this.host.callbacks.compactSession();
+              return {
+                toast: { type: "success", content: "上下文压缩完成" },
+                card: { type: "raw", data: buildFeishuCard({ title: "上下文压缩", markdown: msg, template: "green" }) },
+              };
             }
             if (val.cmd === "/help") return { card: { type: "raw", data: buildFeishuHelpCard() } };
             if (val.cmd === "/new") {
@@ -245,7 +285,16 @@ export class ImFeishuChannel {
               };
               const sendFinal = async (reply: string, cmdForCard: string) => {
                 if (reply.length <= 3200) {
-                  const card = buildFeishuReplyCardForCommand(cmdForCard, reply, this.host.callbacks.listWorkspaces?.());
+                  const trimmedCmd = cmdForCard.trim();
+                  const modelExtra =
+                    trimmedCmd === "/model" && this.host.callbacks.listModels
+                      ? await this.host.callbacks.listModels()
+                      : undefined;
+                  const card = buildFeishuReplyCardForCommand(cmdForCard, reply, this.host.callbacks.listWorkspaces?.(), {
+                    models: modelExtra,
+                    effort: trimmedCmd === "/effort" ? (this.host.callbacks.getEffort?.() ?? "medium") : undefined,
+                    permissionMode: trimmedCmd === "/mode" ? (this.host.callbacks.getPermissionMode?.() ?? "default") : undefined,
+                  });
                   if (progressId) await patchCard(progressId, card);
                   else await replyCard(msgId, card, reply);
                 } else {

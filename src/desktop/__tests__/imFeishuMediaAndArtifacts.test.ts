@@ -3,6 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildFeishuEffortCard,
+  buildFeishuHelpCard,
+  buildFeishuModeCard,
+  buildFeishuModelCard,
+  buildFeishuReplyCardForCommand,
+} from "../feishuCardBuilder.js";
+import { ImBotManager } from "../imBotManager.js";
+import {
   inferFeishuFileType,
   sendFeishuOutboundAttachments,
   uploadAndSendFeishuAttachment,
@@ -119,5 +127,73 @@ describe("Feishu media upload & online artifact tools", () => {
     expect(fs.readFileSync(emitted[0]!.filePath, "utf8")).toBe("# Hello Feishu");
     expect(sanitizeArtifactFileName("  ", ".png")).toMatch(/\.png$/);
     fs.rmSync(path.dirname(emitted[0]!.filePath), { recursive: true, force: true });
+  });
+
+  it("handles /model, /effort, /mode, /cost, /compact, /team, /reset and builds interactive Feishu cards", async () => {
+    let model = "gpt-6-luna";
+    let effort = "high";
+    let perm = "default";
+    let team = false;
+
+    const mgr = new ImBotManager({
+      getStatusText: () => "ok",
+      interruptCurrent: () => {},
+      startNewSession: () => "sess-new",
+      runPromptAndGetReply: async () => "ok",
+      listModels: () => ({ current: model, models: ["gpt-6-luna", "gpt-6.2-sol"] }),
+      switchModel: (m) => {
+        model = m;
+        return `已切换模型为：${m}`;
+      },
+      getEffort: () => effort,
+      switchEffort: (e) => {
+        effort = e;
+        return `已切换推理强度为：${e}`;
+      },
+      getPermissionMode: () => perm,
+      switchPermissionMode: (p) => {
+        perm = p;
+        return `已切换执行权限模式为：${p}`;
+      },
+      getCostText: () => "当前用量：12k tokens · $0.02",
+      compactSession: () => "上下文压缩完成：12k → 3k",
+      toggleTeamMode: (arg) => {
+        team = arg === "on" ? true : arg === "off" ? false : !team;
+        return team ? "已开启团队模式" : "已关闭团队模式";
+      },
+    });
+
+    const replies: string[] = [];
+    const send = async (msg: string) => {
+      replies.push(msg);
+    };
+
+    expect(await mgr.handleCommonImCommand("/model gpt-6.2-sol", "feishu", send)).toBe(true);
+    expect(model).toBe("gpt-6.2-sol");
+    expect(await mgr.handleCommonImCommand("/effort low", "feishu", send)).toBe(true);
+    expect(effort).toBe("low");
+    expect(await mgr.handleCommonImCommand("/mode auto-edit", "feishu", send)).toBe(true);
+    expect(perm).toBe("auto-edit");
+    expect(await mgr.handleCommonImCommand("/cost", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/compact", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/team on", "feishu", send)).toBe(true);
+    expect(team).toBe(true);
+    expect(await mgr.handleCommonImCommand("/reset", "feishu", send)).toBe(true);
+    expect(replies.some((r) => r.includes("sess-new"))).toBe(true);
+
+    const modelCard = buildFeishuModelCard("gpt-6.2-sol", ["gpt-6-luna", "gpt-6.2-sol"]);
+    expect(modelCard.header.title.content).toBe("模型切换");
+    const effortCard = buildFeishuEffortCard("low");
+    expect(effortCard.header.title.content).toBe("推理思考强度");
+    const modeCard = buildFeishuModeCard("auto-edit");
+    expect(modeCard.header.title.content).toBe("执行权限模式");
+    const helpCard = buildFeishuHelpCard();
+    expect(JSON.stringify(helpCard)).toContain("/model");
+    expect(JSON.stringify(helpCard)).toContain("/compact");
+    const routed = buildFeishuReplyCardForCommand("/model", "当前模型", undefined, {
+      models: { current: "gpt-6.2-sol", models: ["gpt-6-luna", "gpt-6.2-sol"] },
+    });
+    expect(routed.header.title.content).toBe("模型切换");
+    mgr.dispose();
   });
 });

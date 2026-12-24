@@ -72,12 +72,19 @@ export function buildFeishuProgressCard(options: {
 
 export function buildFeishuHelpCard(): FeishuInteractiveCard {
   const md = [
-    "**常用指令**",
-    "- `/status`　查看当前运行模式、可用能力与模型状态",
-    "- `/ws`　切换「通用模式（不绑项目）」或绑定本地项目",
-    "- `/agent <任务>`　在已绑定的项目中执行完整工具链（实时刷新进度）",
-    "- `/new`　清空当前多轮对话记忆并开启新会话",
-    "- `/stop`　立即中断当前正在运行的任务",
+    "**模型与推理控制**",
+    "- `/model [模型名]`　查看或一键切换当前模型（支持卡片按钮）",
+    "- `/effort [档位]`　切换思考深度（`none / low / medium / high / xhigh`）",
+    "- `/mode [权限]`　切换执行权限（询问 / 自动编辑 / 计划 / 跳过）",
+    "- `/team [on|off]`　开启或关闭智能体团队并行协作模式",
+    "",
+    "**上下文与项目管理**",
+    "- `/status`　查看当前运行模式、模型与可用能力",
+    "- `/cost`　查看当前会话 Token、缓存命中率与费用",
+    "- `/compact`　压缩当前会话上下文为摘要锚点",
+    "- `/ws [0|序号]`　切换「通用模式」或绑定本地项目",
+    "- `/agent <任务>`　在已绑定项目中执行完整工具链（实时刷新进度）",
+    "- `/new`（或 `/reset`）清空多轮记忆并新建会话　·　`/stop` 中断任务",
     "",
     "**默认通用模式能力**",
     "- 支持多轮对话、看图分析、**直接生成并发送图片**、**生成并发送文件**（Markdown / CSV / JSON / HTML / 代码等）",
@@ -89,11 +96,12 @@ export function buildFeishuHelpCard(): FeishuInteractiveCard {
     markdown: md,
     template: "indigo",
     actions: [
-      { tag: "button", text: { tag: "plain_text", content: "查看状态" }, type: "default", value: { kind: "cmd", cmd: "/status" } },
-      { tag: "button", text: { tag: "plain_text", content: "模式 / 项目" }, type: "primary", value: { kind: "cmd", cmd: "/ws" } },
-      { tag: "button", text: { tag: "plain_text", content: "清空记忆" }, type: "default", value: { kind: "cmd", cmd: "/new" } },
+      { tag: "button", text: { tag: "plain_text", content: "切换模型" }, type: "primary", value: { kind: "cmd", cmd: "/model" } },
+      { tag: "button", text: { tag: "plain_text", content: "模式 / 项目" }, type: "default", value: { kind: "cmd", cmd: "/ws" } },
+      { tag: "button", text: { tag: "plain_text", content: "思考强度" }, type: "default", value: { kind: "cmd", cmd: "/effort" } },
+      { tag: "button", text: { tag: "plain_text", content: "查看费用" }, type: "default", value: { kind: "cmd", cmd: "/cost" } },
     ],
-    footer: "默认通用模式（联网/在线 MCP，不访问本机文件） · 操作项目请先 /ws 绑定再用 /agent",
+    footer: "默认通用模式（联网/生图/造文件/在线 MCP） · 操作本机项目请先 /ws 绑定再用 /agent",
   });
 }
 
@@ -111,10 +119,100 @@ export function buildFeishuStatusCard(statusText: string): FeishuInteractiveCard
     markdown: lines.join("\n"),
     template: "green",
     actions: [
+      { tag: "button", text: { tag: "plain_text", content: "切换模型" }, type: "primary", value: { kind: "cmd", cmd: "/model" } },
       { tag: "button", text: { tag: "plain_text", content: "模式 / 项目" }, type: "default", value: { kind: "cmd", cmd: "/ws" } },
       { tag: "button", text: { tag: "plain_text", content: "使用帮助" }, type: "default", value: { kind: "cmd", cmd: "/help" } },
     ],
-    footer: "直接发消息即可对话与联网检索 · 需操作本机项目请先 /ws 绑定项目",
+    footer: "直接发消息即可对话、生图、生成文件与联网检索 · 需操作本机项目请先 /ws 绑定项目",
+  });
+}
+
+export function buildFeishuModelCard(current: string, models: string[]): FeishuInteractiveCard {
+  const unique = Array.from(new Set([current, ...models].map((m) => m.trim()).filter(Boolean)));
+  const shown = unique.slice(0, 8);
+  const md = [
+    `**当前模型**：\`${current || "(未设置)"}\``,
+    "",
+    shown.length > 0
+      ? shown.map((m, i) => `${i + 1}. ${m === current ? `**${m}（当前）**` : m}`).join("\n")
+      : "暂无可用模型列表，请直接发送 `/model <模型名>` 切换。",
+  ].join("\n");
+  const actions: FeishuCardButton[] = shown.map((m) => ({
+    tag: "button",
+    text: { tag: "plain_text", content: `${m === current ? "✓ " : ""}${m.slice(0, 22)}` },
+    type: m === current ? "primary" : "default",
+    value: { kind: "switch_model", target: m },
+  }));
+  return buildFeishuCard({
+    title: "模型切换",
+    markdown: md,
+    template: "blue",
+    actions: actions.length > 0 ? actions : undefined,
+    footer: "点击上方按钮一键切换，或发送 /model <模型名> 切换到任意模型",
+  });
+}
+
+const EFFORT_ITEMS: Array<{ value: string; label: string }> = [
+  { value: "none", label: "无推理" },
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+  { value: "xhigh", label: "超高" },
+];
+
+export function buildFeishuEffortCard(current: string): FeishuInteractiveCard {
+  const curLabel = EFFORT_ITEMS.find((e) => e.value === current)?.label ?? current;
+  const actions: FeishuCardButton[] = EFFORT_ITEMS.map((e) => ({
+    tag: "button",
+    text: { tag: "plain_text", content: `${e.value === current ? "✓ " : ""}${e.label}` },
+    type: e.value === current ? "primary" : "default",
+    value: { kind: "switch_effort", target: e.value },
+  }));
+  return buildFeishuCard({
+    title: "推理思考强度",
+    markdown: `**当前档位**：\`${current}\`（${curLabel}）\n\n档位越高，深度规划与自主排查越彻底；日常问答选「低/中」响应更快。`,
+    template: "indigo",
+    actions,
+    footer: "点击按钮即时生效，或发送 /effort low|medium|high|xhigh",
+  });
+}
+
+const MODE_ITEMS: Array<{ value: string; label: string; desc: string }> = [
+  { value: "default", label: "询问权限", desc: "写文件和高危命令前弹出审批" },
+  { value: "auto-edit", label: "自动接受编辑", desc: "文件写入自动放行，Shell 仍审批" },
+  { value: "plan", label: "计划模式", desc: "仅只读分析与规划，不改文件" },
+  { value: "bypass", label: "跳过权限", desc: "全自动执行（高风险，仅受信任项目）" },
+];
+
+export function buildFeishuModeCard(current: string): FeishuInteractiveCard {
+  const lines = MODE_ITEMS.map(
+    (m) => `- ${m.value === current ? `**${m.label}（当前）**` : m.label}（\`${m.value}\`）：${m.desc}`,
+  );
+  const actions: FeishuCardButton[] = MODE_ITEMS.map((m) => ({
+    tag: "button",
+    text: { tag: "plain_text", content: `${m.value === current ? "✓ " : ""}${m.label}` },
+    type: m.value === current ? "primary" : m.value === "bypass" ? "danger" : "default",
+    value: { kind: "switch_mode", target: m.value },
+  }));
+  return buildFeishuCard({
+    title: "执行权限模式",
+    markdown: lines.join("\n"),
+    template: current === "bypass" ? "orange" : "blue",
+    actions,
+    footer: "作用于 /agent 项目任务执行，桌面端同步生效",
+  });
+}
+
+export function buildFeishuCostCard(costText: string): FeishuInteractiveCard {
+  return buildFeishuCard({
+    title: "上下文与费用统计",
+    markdown: costText.trim() || "暂无用量统计。",
+    template: "wathet",
+    actions: [
+      { tag: "button", text: { tag: "plain_text", content: "压缩上下文" }, type: "default", value: { kind: "cmd", cmd: "/compact" } },
+      { tag: "button", text: { tag: "plain_text", content: "切换模型" }, type: "default", value: { kind: "cmd", cmd: "/model" } },
+    ],
+    footer: "上下文过高时可点击「压缩上下文」或发送 /compact 释放空间",
   });
 }
 
@@ -179,6 +277,11 @@ export function buildFeishuReplyCardForCommand(
   commandText: string,
   replyText: string,
   workspaces?: Array<{ id?: string; name: string; active: boolean }>,
+  extra?: {
+    models?: { current: string; models: string[] };
+    effort?: string;
+    permissionMode?: string;
+  },
 ): FeishuInteractiveCard {
   const cmd = commandText.trim();
   if (cmd === "/help" || cmd === "/start") return buildFeishuHelpCard();
@@ -188,13 +291,50 @@ export function buildFeishuReplyCardForCommand(
     return buildFeishuCard({
       title: "项目切换",
       markdown: replyText,
-      template: replyText.startsWith("已切换") ? "green" : "orange",
+      template: replyText.startsWith("已切换") || replyText.startsWith("已绑定") || replyText.startsWith("已切回") ? "green" : "orange",
     });
+  }
+  if (cmd === "/model" && extra?.models) {
+    return buildFeishuModelCard(extra.models.current, extra.models.models);
+  }
+  if (cmd.startsWith("/model ")) {
+    return buildFeishuCard({
+      title: "模型切换",
+      markdown: replyText,
+      template: replyText.includes("已切换") ? "green" : "orange",
+    });
+  }
+  if (cmd === "/effort" && extra?.effort) {
+    return buildFeishuEffortCard(extra.effort);
+  }
+  if (cmd.startsWith("/effort ")) {
+    return buildFeishuCard({
+      title: "推理思考强度",
+      markdown: replyText,
+      template: replyText.includes("已切换") ? "green" : "orange",
+    });
+  }
+  if (cmd === "/mode" && extra?.permissionMode) {
+    return buildFeishuModeCard(extra.permissionMode);
+  }
+  if (cmd.startsWith("/mode ")) {
+    return buildFeishuCard({
+      title: "执行权限模式",
+      markdown: replyText,
+      template: replyText.includes("已切换") ? "green" : "orange",
+    });
+  }
+  if (cmd === "/cost") return buildFeishuCostCard(replyText);
+  if (cmd === "/compact" || cmd.startsWith("/compact ")) {
+    return buildFeishuCard({ title: "上下文压缩", markdown: replyText, template: "green" });
+  }
+  if (cmd === "/team" || cmd.startsWith("/team ")) {
+    return buildFeishuCard({ title: "智能体团队模式", markdown: replyText, template: "indigo" });
   }
   if (cmd === "/agent" || cmd.startsWith("/agent ")) {
     return buildFeishuCard({ title: "DanCoder 任务结果", markdown: replyText, template: "wathet" });
   }
-  if (cmd === "/stop" || cmd === "/new") {
+  if (cmd === "/stop" || cmd === "/new" || cmd === "/clear" || cmd === "/reset") {
     return buildFeishuCard({ title: "DanCoder 通知", markdown: replyText, template: "grey" });
   }
   return buildFeishuCard({ title: "DanCoder", markdown: replyText, template: "wathet" });

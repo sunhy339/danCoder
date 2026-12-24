@@ -69,6 +69,7 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
   prompt: string;
   output_path?: string;
   size?: string;
+  model?: string;
 }> {
   return {
     name: "generate_image",
@@ -80,6 +81,7 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
       prompt: z.string().min(1),
       output_path: z.string().optional(),
       size: z.string().optional(),
+      model: z.string().optional(),
     }),
     jsonSchema: {
       type: "object",
@@ -92,6 +94,10 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
         size: {
           type: "string",
           description: "Optional image dimensions (e.g. 1024x1024, 1536x1024, 1024x1536)",
+        },
+        model: {
+          type: "string",
+          description: "Optional image generation model ID override for this call (e.g. gpt-image-1, dall-e-3, gemini-2.5-flash-image-preview)",
         },
       },
       required: ["prompt"],
@@ -134,10 +140,12 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
       }
 
       const imageModel =
+        (args.model || "").trim() ||
         (cfg.imageGenModel || activeProfile?.imageGenModel || "").trim() ||
         (effectiveProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1");
 
       const imageProtocol: ImageGenProtocol =
+        (args.model && /^gemini-/i.test(args.model.trim()) ? "gemini" : undefined) ||
         cfg.imageGenProtocol ||
         activeProfile?.imageGenProtocol ||
         (effectiveProtocol === "gemini" || /^gemini-/i.test(imageModel) ? "gemini" : "openai-images");
