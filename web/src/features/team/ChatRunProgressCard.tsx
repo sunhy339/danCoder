@@ -93,8 +93,8 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
     counts.total > 0
       ? counts.completed === counts.total
         ? `已完成 ${counts.completed}/${counts.total} 项`
-        : allMembersStopped && counts.running === 0
-          ? `已停止 · 已完成 ${counts.completed}/${counts.total} 项` +
+        : (allMembersStopped || hasStoppedMembers) && counts.running === 0
+          ? `已暂停 · 已完成 ${counts.completed}/${counts.total} 项` +
             (counts.blocked > 0 ? `，${counts.blocked} 项受阻` : "")
           : `已完成 ${counts.completed}/${counts.total} 项` +
             (counts.running > 0 ? `，${counts.running} 项进行中` : "") +
@@ -109,8 +109,8 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
       ? "全部协作步骤已完成，可打开工作台查看详情"
       : firstBlocker
         ? firstBlocker.reason
-        : allMembersStopped
-          ? "子代理已停止，未继续执行后续任务"
+        : allMembersStopped || hasStoppedMembers
+          ? "团队已暂停，可点击右侧「继续恢复」续跑未完成任务"
           : "等待成员认领下一项任务";
 
   const recentMessages = useMemo(() => messages.slice(-6).reverse(), [messages]);

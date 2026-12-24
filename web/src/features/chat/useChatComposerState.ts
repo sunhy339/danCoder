@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import type { AppState, ImageChip, TimelineItem } from "../../types";
 import { SLASH_HINTS } from "../../components/chat/ComposerControls";
+import { useUIStore } from "../../stores/uiStore";
 import type { ComposerChipKind, ComposerInputHandle } from "../../components/chat/ComposerInput";
 import { readSessionTimelineSnapshot } from "./useSessionChatMeta";
 
@@ -156,8 +157,11 @@ export function useChatComposerState(params: {
     };
   }, [atQuery]);
 
+  const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const allSlashEntries = useMemo<SlashEntry[]>(() => {
-    const entries: SlashEntry[] = SLASH_HINTS.map((h) => ({ cmd: h.cmd, desc: h.desc, kind: "command" }));
+    const entries: SlashEntry[] = SLASH_HINTS.filter(
+      (h) => experimentalWorkflows || (h.cmd !== "/wf" && h.cmd !== "/workflow"),
+    ).map((h) => ({ cmd: h.cmd, desc: h.desc, kind: "command" }));
     const seen = new Set(entries.map((e) => e.cmd.toLowerCase()));
     for (const s of state.skills ?? []) {
       const cmd = `/${s.name}`;
@@ -180,7 +184,7 @@ export function useChatComposerState(params: {
       }
     }
     return entries;
-  }, [state.skills, state.mcpServers, state.plugins]);
+  }, [experimentalWorkflows, state.skills, state.mcpServers, state.plugins]);
 
   const slashMatch = input.startsWith("/") ? /^\/([^\s]*)/.exec(input) : null;
   const slashMenuOpen = slashMatch !== null && (!input.includes(" ") || slashMenuPinned);

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Bot, Check, ChevronDown, LayoutGrid, Sparkles, Users, Workflow } from "lucide-react";
+import { usePortalPopover } from "../../hooks/usePortalPopover";
 import { useUIStore } from "../../stores/uiStore";
 
 export type ChatExecutionMode = "auto" | "single" | "team" | "workflow" | "custom";
@@ -63,11 +65,26 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
   const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const portalPos = usePortalPopover({
+    open,
+    anchorRef: triggerRef,
+    preferredDirection: direction,
+    align: "left",
+    width: 308,
+    estimatedHeight: 320,
+    offset: 8,
+  });
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
@@ -119,12 +136,15 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
         <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
       </button>
 
-      {open && (
-        <div
-          className={`absolute left-0 z-40 w-[308px] overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-1.5 shadow-[var(--dc-shadow-popover)] ${
-            direction === "down" ? "top-8" : "bottom-8"
-          }`}
-        >
+      {open &&
+        portalPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={portalPos.style}
+            className="overflow-y-auto rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-1.5 shadow-[var(--dc-shadow-popover)]"
+          >
           <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--dc-muted)]">执行方式</div>
           <div className="space-y-0.5">
             {visibleModes.map((m) => {
@@ -239,8 +259,9 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
               )}
             </div>
           )}
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

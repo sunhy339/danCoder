@@ -11,7 +11,21 @@ const runFile = promisify(execFile);
 const diffWaiters: Array<() => void> = [];
 let activeDiffs = 0;
 
-const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
+const IGNORED_TREE_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  ".arch",
+  ".dancoder",
+  "build",
+  ".next",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".venv",
+  "venv",
+]);
 
 const PREVIEW_MIME_MAP: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -321,13 +335,27 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
         .split(/\r?\n/)
         .filter(Boolean)
         .map((ln) => {
+          const indexCode = ln[0] ?? " ";
           const status = ln.slice(0, 2).trim() || "M";
           let filePath = ln.slice(3).trim();
           if ((status.startsWith("R") || status.startsWith("C")) && filePath.includes(" -> ")) {
             filePath = filePath.split(" -> ").pop()!.trim();
           }
-          return { status, path: filePath };
-        });
+          return { status, path: filePath, staged: indexCode !== " " && indexCode !== "?" };
+        })
+        .filter((f) => {
+          if (f.staged) return true;
+          const norm = f.path.replace(/\\/g, "/");
+          return !(
+            norm === ".dancoder" ||
+            norm.startsWith(".dancoder/") ||
+            norm.includes("/__pycache__/") ||
+            norm.startsWith("__pycache__/") ||
+            norm.startsWith(".pytest_cache/") ||
+            norm.endsWith(".pyc")
+          );
+        })
+        .map(({ status, path: filePath }) => ({ status, path: filePath }));
       sendJson(res, 200, { isGitRepo: true, files });
     } catch {
       if (cwd !== controller.config.workspaceRoot) sendJson(res, 409, { error: "Active workspace changed" });

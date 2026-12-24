@@ -20,6 +20,7 @@ export interface CreateScheduleModalProps {
   workspaceRoot: string;
   defaultModel: string;
   models: string[];
+  experimentalWorkflows?: boolean;
   workflowOptions: Array<{ id: string; name: string; description?: string }>;
   onClose: () => void;
   onCreated: (task: ScheduledTask) => void;
@@ -30,6 +31,7 @@ export const CreateScheduleModal: React.FC<CreateScheduleModalProps> = ({
   workspaceRoot,
   defaultModel,
   models,
+  experimentalWorkflows = false,
   workflowOptions,
   onClose,
   onCreated,
@@ -47,6 +49,15 @@ export const CreateScheduleModal: React.FC<CreateScheduleModalProps> = ({
   const [timezone, setTimezone] = useState("Asia/Shanghai");
   const [notifyOnComplete, setNotifyOnComplete] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -239,9 +250,10 @@ export const CreateScheduleModal: React.FC<CreateScheduleModalProps> = ({
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
               <label className="block text-[12.5px] font-medium text-[var(--dc-text)]">
-                执行指令 (Prompt / 工作流) <span className="text-rose-500">*</span>
+                {experimentalWorkflows ? "执行指令 (Prompt / 工作流)" : "执行指令 (Prompt)"}{" "}
+                <span className="text-rose-500">*</span>
               </label>
-              {workflowOptions.length > 0 && (
+              {experimentalWorkflows && workflowOptions.length > 0 && (
                 <Dropdown
                   value=""
                   placeholder="引用工作流模板"

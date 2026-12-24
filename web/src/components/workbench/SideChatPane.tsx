@@ -7,13 +7,11 @@ import {
   Mic,
   MicOff,
   Plus,
-  Sparkles,
   Trash2,
   Wand2,
 } from "lucide-react";
 import type { AppState } from "../../types";
 import { Dropdown, type DropdownOption } from "../Dropdown";
-import { PermissionModePopover } from "../chat/ComposerControls";
 import { MarkdownView } from "../MarkdownView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 
@@ -35,14 +33,13 @@ function fmtK(n: number): string {
 interface SideChatPaneProps {
   state: AppState;
   models: string[];
-  onQuickCommand: (cmd: string) => void;
+  onQuickCommand?: (cmd: string) => void;
   onReportError: (msg: string) => void;
 }
 
 export const SideChatPane: React.FC<SideChatPaneProps> = ({
   state,
   models,
-  onQuickCommand,
   onReportError,
 }) => {
   const [sideMsgs, setSideMsgs] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
@@ -240,14 +237,14 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
             placeholder="让 DanCoder 编辑、调试或解释代码..."
             className="min-h-[44px] max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-[var(--dc-text)] placeholder:text-[var(--dc-muted)] outline-none"
           />
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-            <div className="relative flex items-center gap-1">
+          <div className="mt-2 flex items-center justify-between gap-1">
+            <div className="relative flex min-w-0 items-center gap-0.5">
               <DropdownMenu open={showSidePlusMenu} onOpenChange={setShowSidePlusMenu}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
                     title="更多操作"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer outline-none"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer outline-none"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
@@ -263,6 +260,14 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
                     <Folder className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                     <span>插入工作区路径</span>
                   </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => toggleSideVoice()}>
+                    {sideListening ? (
+                      <MicOff className="h-3.5 w-3.5 text-[var(--dc-er)]" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
+                    )}
+                    <span>{sideListening ? "停止语音输入" : "语音输入"}</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={sideMsgs.length === 0}
                     onSelect={() => setSideMsgs([])}
@@ -273,87 +278,76 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-1">
-              <PermissionModePopover
-                value={state.permissionMode}
-                direction="up"
-                workspaceRoot={state.workspaceRoot}
-                onChange={(v) => onQuickCommand(`/mode ${v}`)}
-              />
-
-              <span
-                title={
-                  sideEstimatedTokens > 0
-                    ? `当前临时上下文约 ${fmtK(sideEstimatedTokens)} tokens`
-                    : "当前临时上下文为空"
-                }
-                className="inline-flex h-7 items-center gap-1 rounded-lg px-1.5 font-mono text-[11px] text-[var(--dc-muted)]"
-              >
-                <Circle className="h-3.5 w-3.5 stroke-[2.2] text-[var(--dc-border-strong)]" />
-                <span>{sideEstimatedTokens > 0 ? fmtK(sideEstimatedTokens) : "--"}</span>
-              </span>
-
-              <div className="inline-flex items-center">
-                <Sparkles className="mr-0.5 h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
+              <div className="inline-flex min-w-0 items-center">
                 <Dropdown
                   ghost
                   direction="up"
-                  align="right"
+                  align="left"
                   searchable
-                  maxWidthClass="max-w-[130px]"
+                  maxWidthClass="max-w-[116px]"
                   value={sideModel || state.model}
                   options={modelOptions}
                   onChange={setSideModel}
                 />
-                <span className="mx-0.5 h-3.5 w-px bg-[var(--dc-border)]" />
+                <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--dc-border)]" />
                 <Dropdown
                   ghost
                   direction="up"
-                  align="right"
+                  align="left"
                   value={sideEffort}
                   options={SIDE_EFFORT_OPTIONS}
                   onChange={(v) => setSideEffort(v as "none" | "low" | "medium" | "high")}
                 />
               </div>
+            </div>
 
-              <button
-                type="button"
-                onClick={toggleSideVoice}
-                disabled={sideBusy}
-                title={sideListening ? "点击停止语音输入" : "语音输入"}
-                className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-35 ${
-                  sideListening
-                    ? "bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)] ring-1 ring-[var(--dc-er-border)] animate-pulse"
-                    : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
-                }`}
-              >
-                {sideListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {sideEstimatedTokens > 0 && (
+                <span
+                  title={`当前临时上下文约 ${fmtK(sideEstimatedTokens)} tokens`}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-1 font-mono text-[11px] text-[var(--dc-muted)]"
+                >
+                  <Circle className="h-3 w-3 stroke-[2.2] text-[var(--dc-border-strong)]" />
+                  <span>{fmtK(sideEstimatedTokens)}</span>
+                </span>
+              )}
 
-              <button
-                type="button"
-                onClick={() => void polishSidePrompt()}
-                disabled={!sideInput.trim() || sidePolishing || sideBusy}
-                title="AI 润色提示词"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] disabled:opacity-35 cursor-pointer"
-              >
-                {sidePolishing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Wand2 className="h-3.5 w-3.5" />
-                )}
-              </button>
+              {sideListening && (
+                <button
+                  type="button"
+                  onClick={toggleSideVoice}
+                  title="点击停止语音输入"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)] ring-1 ring-[var(--dc-er-border)] animate-pulse cursor-pointer"
+                >
+                  <MicOff className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              {(sideInput.trim().length > 0 || sidePolishing) && !sideBusy && (
+                <button
+                  type="button"
+                  onClick={() => void polishSidePrompt()}
+                  disabled={!sideInput.trim() || sidePolishing || sideBusy}
+                  title="AI 润色提示词"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] disabled:opacity-35 cursor-pointer"
+                >
+                  {sidePolishing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => void sendSideChat()}
                 disabled={!sideInput.trim() || sideBusy}
                 title="发送 (Enter)"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--dc-accent)] text-[var(--dc-accent-fg)] hover:opacity-90 disabled:bg-[var(--dc-surface-2)] disabled:text-[var(--dc-muted)] transition-colors cursor-pointer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--dc-accent)] text-[var(--dc-accent-fg)] hover:opacity-90 disabled:bg-[var(--dc-surface-2)] disabled:text-[var(--dc-muted)] transition-colors cursor-pointer"
               >
-                <ArrowUp className="h-4 w-4" />
+                <ArrowUp className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>

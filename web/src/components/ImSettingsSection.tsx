@@ -224,7 +224,7 @@ export const ImSettingsSection: React.FC = () => {
             void saveConfig({ notifyOnTaskComplete: next });
           }}
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-            cfg.notifyOnTaskComplete ? "bg-zinc-900" : "bg-zinc-300"
+            cfg.notifyOnTaskComplete ? "bg-[var(--dc-brand)]" : "bg-zinc-300"
           }`}
         >
           <span

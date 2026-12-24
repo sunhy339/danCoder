@@ -47,9 +47,12 @@ export const UsageHistorySection: React.FC<{ state: AppState }> = ({ state }) =>
       <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="text-[12px] text-zinc-500">本机累计总 Token</div>
+            <div className="text-[12px] text-zinc-500">已归档会话汇总 Token</div>
             <div className="mt-1 font-mono text-[32px] font-bold tracking-tight text-zinc-900">
               {history ? fmtCompactTokens(history.totalTokens) : "—"}
+            </div>
+            <div className="mt-1 text-[11px] text-zinc-400">
+              仅统计已保存会话摘要；下方账本含全部主/子代理调用与缓存读取明细
             </div>
           </div>
           <div className="flex flex-wrap gap-3 text-[12px]">

@@ -116,6 +116,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
   const composerRef = useRef<ComposerInputHandle>(null);
+  const composerCardRef = useRef<HTMLDivElement>(null);
   const errorTimerRef = useRef<number | null>(null);
 
   const reportError = (msg: string) => {
@@ -358,11 +359,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onOpenWorkflowStudio={() => onOpenWorkflowStudio?.()}
           />
 
-          <div className="relative rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150">
+          <div
+            ref={composerCardRef}
+            className="relative rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150"
+          >
             {composer.activePopoverMode && (
               <MentionSlashPopover
                 activePopoverMode={composer.activePopoverMode}
                 direction={!hasMessages ? "down" : "up"}
+                anchorRef={composerCardRef}
                 popoverListRef={composer.popoverListRef}
                 atEntries={composer.atEntries}
                 slashMatches={composer.slashMatches}

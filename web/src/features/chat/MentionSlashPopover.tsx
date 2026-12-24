@@ -1,5 +1,7 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { Box, Command, FileCode2, Folder, Globe, Sparkles } from "lucide-react";
+import { usePortalPopover } from "../../hooks/usePortalPopover";
 
 export type AtPopoverEntry =
   | { kind: "skill"; key: string; name: string; desc: string }
@@ -15,6 +17,7 @@ export interface SlashPopoverEntry {
 export interface MentionSlashPopoverProps {
   activePopoverMode: "at" | "slash";
   direction?: "up" | "down";
+  anchorRef?: React.RefObject<HTMLElement | null>;
   popoverListRef: React.RefObject<HTMLDivElement | null>;
   atEntries: AtPopoverEntry[];
   slashMatches: SlashPopoverEntry[];
@@ -26,20 +29,42 @@ export interface MentionSlashPopoverProps {
 export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
   activePopoverMode,
   direction = "up",
+  anchorRef,
   popoverListRef,
   atEntries,
   slashMatches,
   popoverIdx,
   setPopoverIdx,
   acceptPopoverItem,
-}) => (
-  <div
-    onMouseDown={(e) => e.preventDefault()}
-    className={`absolute left-0 right-0 z-50 overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-popover)] ${
-      direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
-    }`}
-  >
-    <div ref={popoverListRef} className="max-h-72 overflow-y-auto p-1.5">
+}) => {
+  const fallbackRef = React.useRef<HTMLElement | null>(null);
+  const portalPos = usePortalPopover({
+    open: Boolean(anchorRef),
+    anchorRef: anchorRef ?? fallbackRef,
+    preferredDirection: direction,
+    align: "left",
+    matchAnchorWidth: true,
+    estimatedHeight: 340,
+    offset: 8,
+  });
+
+  const body = (
+    <div
+      onMouseDown={(e) => e.preventDefault()}
+      style={portalPos ? portalPos.style : undefined}
+      className={
+        portalPos
+          ? "flex flex-col overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-popover)]"
+          : `absolute left-0 right-0 z-50 overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-popover)] ${
+              direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
+            }`
+      }
+    >
+      <div
+        ref={popoverListRef}
+        style={portalPos ? { maxHeight: Math.min(288, portalPos.maxListHeight + 36) } : undefined}
+        className="max-h-72 overflow-y-auto p-1.5"
+      >
       {activePopoverMode === "at"
         ? atEntries.map((entry, idx) => {
             const prevKind = idx > 0 ? atEntries[idx - 1]?.kind : null;
@@ -128,10 +153,16 @@ export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
             </button>
           ))}
     </div>
-    <div className="flex items-center gap-3 border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11px] text-[var(--dc-muted)]">
+    <div className="flex shrink-0 items-center gap-3 border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11px] text-[var(--dc-muted)]">
       <span>↑/↓ 导航</span>
       <span>Enter / Tab 选择</span>
       <span>Esc 关闭</span>
     </div>
   </div>
-);
+  );
+
+  if (anchorRef && portalPos && typeof document !== "undefined") {
+    return createPortal(body, document.body);
+  }
+  return body;
+};

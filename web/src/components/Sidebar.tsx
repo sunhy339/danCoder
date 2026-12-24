@@ -119,7 +119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <aside className="flex h-full w-full flex-col bg-[var(--dc-sidebar)] select-none">
+    <aside className="@container flex h-full w-full flex-col bg-[var(--dc-sidebar)] select-none">
       {/* Brand Row */}
       <div className={`flex h-11 items-center justify-between ${isMacElectron ? "pl-[76px] pr-3.5" : "px-3.5"} ${isElectron ? "electron-drag" : ""}`}>
         <button
@@ -232,7 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">搜索聊天</span>
           </span>
-          <span className="ml-1 shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
+          <span className="ml-1 hidden shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)] @[210px]:inline-flex">
             Ctrl+K
           </span>
         </button>
@@ -511,19 +511,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Footer Settings */}
-      <div className="flex items-center justify-between border-t border-[var(--dc-border)] px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 overflow-hidden border-t border-[var(--dc-border)] px-3 py-2.5">
         <button
           onClick={() => onSelectView("settings")}
-          className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1 text-[13px] transition-all cursor-pointer ${
+          className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1 text-[13px] transition-all cursor-pointer ${
             activeView === "settings"
               ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
               : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
-          <Settings className="h-4 w-4 text-[var(--dc-muted)]" />
+          <Settings className="h-4 w-4 shrink-0 text-[var(--dc-muted)]" />
           <span>设置</span>
         </button>
-        <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
+        <span className="shrink-0 truncate rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
           v{SIDEBAR_VERSION}
         </span>
       </div>

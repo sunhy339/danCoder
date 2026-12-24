@@ -323,7 +323,7 @@ export const ConnectorsMarketplace: React.FC<{
                 ? "连接常用开发、检索与协作服务（MCP），一键写入本地配置。"
                 : tab === "skills"
                   ? "浏览精选工程技能（SKILL.md），一键安装到当前项目即可通过 /命令 调用。"
-                  : "管理已安装的本地技能、Mini-Cordis 热插拔插件与 MCP 连接器。"}
+                  : "管理已安装的本地技能、热插拔插件与 MCP 连接器。"}
             </p>
           </div>
 

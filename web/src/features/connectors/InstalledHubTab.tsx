@@ -93,7 +93,7 @@ export const InstalledHubTab: React.FC<InstalledHubTabProps> = ({
             : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
         }`}
       >
-        <div className="text-[11.5px] font-medium text-zinc-500">运行时插件 (Mini-Cordis)</div>
+        <div className="text-[11.5px] font-medium text-zinc-500">运行时插件</div>
         <div className="mt-1 flex items-baseline gap-2">
           <span className="font-mono text-[22px] font-semibold text-zinc-900">{state.plugins.length}</span>
           <span className="text-[11.5px] text-zinc-400">热加载自定义工具与命令</span>

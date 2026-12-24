@@ -1,5 +1,5 @@
 import React from "react";
-import { Activity, Download, Folder, MessageCircleQuestion, MessageSquare } from "lucide-react";
+import { Activity, Download, Folder, MessageSquare, MessageSquarePlus } from "lucide-react";
 import type { AppState } from "../../types";
 import { fmtK } from "../../components/chat/ComposerControls";
 
@@ -35,7 +35,7 @@ export const ChatConversationHeader: React.FC<ChatConversationHeaderProps> = ({
           title="打开右侧临时侧边聊天（不污染主会话）"
           className="rounded-lg p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
         >
-          <MessageCircleQuestion className="h-4 w-4" />
+          <MessageSquarePlus className="h-4 w-4" />
         </button>
       </div>
     );
@@ -104,7 +104,7 @@ export const ChatConversationHeader: React.FC<ChatConversationHeaderProps> = ({
             title="打开右侧临时侧边聊天（不污染主会话）"
             className="rounded-lg p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
-            <MessageCircleQuestion className="h-4 w-4" />
+            <MessageSquarePlus className="h-4 w-4" />
           </button>
         )}
       </div>

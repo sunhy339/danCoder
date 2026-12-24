@@ -62,7 +62,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const matchedSessions = sessions.filter((s) => !q || s.preview.toLowerCase().includes(q)).slice(0, 8);
   const actions = [
     { label: "打开设置中心", sub: "Provider、API Key、上下文、沙箱与权限", run: () => onNavigate("settings") },
-    { label: "打开技能 · 连接器 · 插件中心", sub: "SKILL.md / Mini-Cordis / LSP / MCP", run: () => onNavigate("connectors") },
+    { label: "打开技能 · 连接器 · 插件中心", sub: "SKILL.md / 插件 / LSP / MCP", run: () => onNavigate("connectors") },
     { label: "立即压缩上下文 (/compact)", sub: "写入非破坏性摘要锚点", run: () => onQuickCommand("/compact") },
     { label: "查看工作区 Git Diff (/diff)", sub: "彩色行级改动审查", run: () => onQuickCommand("/diff") },
     { label: "生成代码库 RepoMap (/repomap)", sub: "跨文件引用中心度索引", run: () => onQuickCommand("/repomap") },

@@ -72,7 +72,7 @@ export const InspectorTabStrip: React.FC<InspectorTabStripProps> = ({
       isElectron ? (isMacElectron ? "electron-drag pr-2" : "electron-drag pr-[152px]") : "pr-2"
     }`}
   >
-    <div className={`no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
+    <div className={`no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
       {openTabs.map((ot) => {
         const isAct = currentTabId === ot.id;
         return (

@@ -216,10 +216,10 @@ export const App: React.FC = () => {
   return (
     <TooltipProvider delayDuration={350}>
       <div className="h-screen w-screen overflow-hidden bg-[var(--dc-bg)] text-[var(--dc-text)]">
-        <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v2">
+        <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v3">
           {showLeft && (
             <>
-              <Panel defaultSize={13} minSize={10} maxSize={22}>
+              <Panel defaultSize={16} minSize={13} maxSize={25}>
                 <Sidebar
                   workspaceRoot={state.workspaceRoot}
                   workspaces={workspaces}
@@ -244,11 +244,11 @@ export const App: React.FC = () => {
                   onOpenFilesTab={() => openWorkbenchSingleton("files", "文件")}
                 />
               </Panel>
-              <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
+              <PanelResizeHandle className="w-[1px] bg-[var(--dc-border)]" />
             </>
           )}
 
-          <Panel defaultSize={showLeft && showRight ? 61 : 78} minSize={35}>
+          <Panel defaultSize={showLeft && showRight ? 58 : 75} minSize={35}>
             <div className="flex h-full flex-col overflow-hidden">
               <AppTopTabBar
                 state={state}

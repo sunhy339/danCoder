@@ -112,7 +112,7 @@ export const GeneralSecurityAndAdvanced: React.FC<GeneralSecurityAndAdvancedProp
         <SettingsGroup>
           <SettingsRow
             title="默认会话权限"
-            description="控制编辑文件与执行终端命令时是否需要确认；选择 Turbo 将自动放行非高危操作"
+            description="控制编辑文件与执行终端命令时是否需要确认；选择「自动接受编辑」将无需确认直接写入文件"
           >
             <div className="w-48">
               <Dropdown

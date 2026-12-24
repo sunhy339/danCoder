@@ -1,5 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FileCode2, Folder, Globe, Monitor, Paperclip, Plus, Search, Users, X } from "lucide-react";
+import { usePortalPopover } from "../../hooks/usePortalPopover";
 import { PlusWorkflowSection, type PlusWorkflowItem } from "./PlusWorkflowSection";
 import type { SlashPopoverEntry } from "./MentionSlashPopover";
 
@@ -47,7 +49,18 @@ export const ComposerPlusPopover: React.FC<ComposerPlusPopoverProps> = memo(({
   const [computerUseToggling, setComputerUseToggling] = useState(false);
 
   const plusMenuRef = useRef<HTMLDivElement>(null);
+  const plusTriggerRef = useRef<HTMLButtonElement>(null);
+  const plusPopoverRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const portalPos = usePortalPopover({
+    open: showPlusMenu,
+    anchorRef: plusTriggerRef,
+    preferredDirection: !hasMessages ? "down" : "up",
+    align: "left",
+    width: 290,
+    estimatedHeight: 360,
+    offset: 8,
+  });
 
   const fetchCapabilityStatuses = () => {
     fetch("/api/browser/status")
@@ -72,7 +85,12 @@ export const ComposerPlusPopover: React.FC<ComposerPlusPopoverProps> = memo(({
     if (!showPlusMenu) return;
     fetchCapabilityStatuses();
     const onDown = (e: MouseEvent) => {
-      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        plusMenuRef.current &&
+        !plusMenuRef.current.contains(target) &&
+        (!plusPopoverRef.current || !plusPopoverRef.current.contains(target))
+      ) {
         setShowPlusMenu(false);
       }
     };
@@ -168,6 +186,7 @@ export const ComposerPlusPopover: React.FC<ComposerPlusPopoverProps> = memo(({
         }}
       />
       <button
+        ref={plusTriggerRef}
         onClick={() => {
           setPlusSearch("");
           setShowPlusMenu((v) => {
@@ -201,13 +220,16 @@ export const ComposerPlusPopover: React.FC<ComposerPlusPopoverProps> = memo(({
         </button>
       )}
 
-      {showPlusMenu && (
-        <div
-          className={`absolute left-0 z-50 w-[290px] overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[0_12px_36px_rgba(0,0,0,0.12)] ${
-            !hasMessages ? "top-full mt-2" : "bottom-full mb-2"
-          }`}
-        >
-          <div className="flex items-center gap-2 border-b border-[var(--dc-border-subtle)] px-3 py-2.5">
+      {showPlusMenu &&
+        portalPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={plusPopoverRef}
+            style={portalPos.style}
+            className="flex flex-col overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-popover)]"
+          >
+            <div className="flex shrink-0 items-center gap-2 border-b border-[var(--dc-border-subtle)] px-3 py-2.5">
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--dc-text-3)]" />
             <input
               autoFocus
@@ -271,7 +293,7 @@ export const ComposerPlusPopover: React.FC<ComposerPlusPopoverProps> = memo(({
               )}
             </div>
           ) : (
-            <>
+            <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="p-2">
                 <div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-3)]">给这次任务用</div>
                 <button
@@ -392,10 +414,11 @@ export const ComposerPlusPopover: React.FC<ComposerPlusPopoverProps> = memo(({
                   </kbd>
                 </button>
               </div>
-            </>
+            </div>
           )}
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 });

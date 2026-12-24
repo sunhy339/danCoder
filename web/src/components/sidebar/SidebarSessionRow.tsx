@@ -26,6 +26,14 @@ export interface SidebarSessionRowProps {
   onRequestDelete: (session: SessionSummary) => void;
 }
 
+function cleanSessionPreview(raw: string): string {
+  return (raw || "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/`/g, "")
+    .replace(/^#+\s+/, "")
+    .trim();
+}
+
 export const SidebarSessionRow: React.FC<SidebarSessionRowProps> = ({
   session: s,
   workspacePath,
@@ -83,7 +91,7 @@ export const SidebarSessionRow: React.FC<SidebarSessionRowProps> = ({
           ) : isPinned ? (
             <Pin className="h-3 w-3 shrink-0 text-[var(--dc-brand)]" />
           ) : null}
-          <span className="truncate text-[13px]">{s.preview}</span>
+          <span className="truncate text-[13px]">{cleanSessionPreview(s.preview)}</span>
         </span>
         <span className={`inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--dc-muted)] ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
           <SessionEngineBadge sessionId={s.sessionId} engine={s.engine} />

@@ -30,7 +30,7 @@ export const SLASH_HINTS = [
   { cmd: "/repomap", desc: "生成按中心度排序的代码结构图" },
   { cmd: "/compact", desc: "立即压缩上下文生成摘要锚点" },
   { cmd: "/cost", desc: "查看 Token 预算、缓存命中率与美元费用" },
-  { cmd: "/plugins reload", desc: "热重载全部 Mini-Cordis 插件" },
+  { cmd: "/plugins reload", desc: "热重载全部已安装插件" },
   { cmd: "/lsp", desc: "查看常驻 LSP 与 TS 引擎状态" },
   { cmd: "/agents", desc: "查看内置与自定义 Agent 角色、模型与工具边界" },
   { cmd: "/permissions", desc: "查看或撤销已放行的工具权限规则" },
@@ -219,18 +219,18 @@ export const ContextRing: React.FC<{
 
   const breakdownRows: Array<{ label: string; value: number; color: string }> = bd
     ? [
-        { label: "Messages", value: bd.messages, color: "bg-violet-500" },
-        { label: "System & tools", value: bd.systemAndTools, color: "bg-blue-500" },
+        { label: "对话消息", value: bd.messages, color: "bg-violet-500" },
+        { label: "系统提示与工具", value: bd.systemAndTools, color: "bg-blue-500" },
         ...(bd.skillsAndMemory > 0
-          ? [{ label: "Skills & Memory", value: bd.skillsAndMemory, color: "bg-amber-500" }]
+          ? [{ label: "技能与记忆", value: bd.skillsAndMemory, color: "bg-amber-500" }]
           : []),
         ...bd.mcpTools.map((m) => ({
-          label: `MCP tools (${m.name})`,
+          label: `MCP 工具 (${m.name})`,
           value: m.tokens,
           color: "bg-sky-500",
         })),
       ]
-    : [{ label: "Messages", value: usedTokens, color: "bg-violet-500" }];
+    : [{ label: "对话消息", value: usedTokens, color: "bg-violet-500" }];
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -383,11 +383,12 @@ export const ContextRing: React.FC<{
           {/* Footer Quick Actions */}
           <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[var(--dc-border)] pt-2.5">
             <button
+              disabled={usedTokens === 0}
               onClick={() => {
                 setOpen(false);
                 onCompact();
               }}
-              className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
+              className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               压缩上下文
             </button>

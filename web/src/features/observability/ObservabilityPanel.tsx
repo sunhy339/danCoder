@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Activity, AlertTriangle, RefreshCw } from "lucide-react";
+import { useUIStore } from "../../stores/uiStore";
 
 interface ObservabilitySummary {
   days: number;
@@ -79,6 +80,7 @@ function fmtMs(ms: number | null | undefined): string {
 }
 
 export const ObservabilityPanel: React.FC = () => {
+  const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const [days, setDays] = useState<7 | 14 | 30>(14);
   const [data, setData] = useState<ObservabilitySummary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -103,7 +105,11 @@ export const ObservabilityPanel: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[13px] font-semibold text-zinc-800">
           <Activity className="h-4 w-4 text-zinc-600" />
-          <span>全链路可观测性监控（主对话 · 工作流 · 空间画布）</span>
+          <span>
+            {experimentalWorkflows
+              ? "全链路可观测性监控（主对话 · 工作流 · 空间画布）"
+              : "全链路可观测性监控（主对话 · 子代理）"}
+          </span>
         </div>
         <div className="flex items-center gap-1.5">
           {([7, 14, 30] as const).map((d) => (
@@ -310,7 +316,9 @@ export const ObservabilityPanel: React.FC = () => {
 
           {data.totals.calls === 0 && (
             <div className="rounded-2xl border border-dashed border-zinc-200 bg-white p-6 text-center text-[12px] text-zinc-400">
-              账本暂无记录，发起任意对话、工作流或空间画布任务后将实时采集 Token、TTFT 与费用数据。
+              {experimentalWorkflows
+                ? "账本暂无记录，发起任意对话、工作流或空间画布任务后将实时采集 Token、TTFT 与费用数据。"
+                : "账本暂无记录，发起任意对话或子代理任务后将实时采集 Token、TTFT 与费用数据。"}
             </div>
           )}
         </>

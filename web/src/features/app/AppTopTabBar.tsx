@@ -69,7 +69,7 @@ export const AppTopTabBar: React.FC<AppTopTabBarProps> = ({
 
   return (
     <header
-      className={`flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[#EAEAEA] bg-[#FAFAFA] ${
+      className={`flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[var(--dc-border)] bg-[var(--dc-sidebar)] ${
         !showLeft && isMacElectron ? "pl-[76px]" : "pl-3"
       } ${
         isElectron
@@ -79,7 +79,8 @@ export const AppTopTabBar: React.FC<AppTopTabBarProps> = ({
           : "pr-3"
       }`}
     >
-      <div className={`no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
+      <div className={`flex min-w-0 flex-1 items-center gap-1 ${isElectron ? "electron-no-drag" : ""}`}>
+        <div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
         {!showLeft && (
           <button
             onClick={() => onSetShowLeft(true)}
@@ -163,6 +164,7 @@ export const AppTopTabBar: React.FC<AppTopTabBarProps> = ({
             </button>
           </div>
         ))}
+        </div>
 
         <button
           onClick={onNewSession}
