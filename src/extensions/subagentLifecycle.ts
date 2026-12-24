@@ -368,8 +368,15 @@ export function revivePersistedSubagent(params: {
   const childSession = new SessionStore(subSessionsRoot, effectiveWorkspace, childConfig.model, persisted.sessionId);
   const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
   const headlessBrowser = new HeadlessBrowserSession();
-  const skillTool = deps.skillLoader && deps.skillLoader.listSkills().length > 0 ? [createSubagentSkillTool(deps.skillLoader)] : [];
-  const allBuiltin = [...createBuiltinTools({ fileStateTracker: childFileTracker }), createWebSmokeTool({ deferred: false }), ...headlessBrowser.createTools({ deferred: false }), ...skillTool];
+  const roleLower = `${matchedRole?.id ?? ""} ${matchedRole?.name ?? ""} ${persisted.role}`.toLowerCase();
+  const needsBrowser = /\b(?:verification|code-reviewer)\b/.test(roleLower) || /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot)\b|页面|前端|浏览器/i.test(persisted.task);
+  const needsSkill = /\bload_skill\b|@skill:/i.test(persisted.task);
+  const skillTool = needsSkill && deps.skillLoader && deps.skillLoader.listSkills().length > 0 ? [createSubagentSkillTool(deps.skillLoader)] : [];
+  const allBuiltin = [
+    ...createBuiltinTools({ fileStateTracker: childFileTracker }),
+    ...(needsBrowser ? [createWebSmokeTool({ deferred: false }), ...headlessBrowser.createTools({ deferred: false })] : []),
+    ...skillTool,
+  ];
   const roleAllowedSet =
     matchedRole?.tools && matchedRole.tools.length > 0 && !matchedRole.tools.includes("*")
       ? new Set(matchedRole.tools.map((n) => n.toLowerCase()))
@@ -408,7 +415,7 @@ export function revivePersistedSubagent(params: {
 
   const parentSessionId = path.basename(deps.getParentSessionDir()) || "default";
   const cacheKey = worktreeExists ? `${parentSessionId}:sub:${persisted.id}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`;
-  const skillCatalog = deps.skillLoader?.buildPromptSection() ?? "";
+  const skillCatalog = needsSkill ? (deps.skillLoader?.buildPromptSection() ?? "") : "";
   const childContext = new ContextManager(
     childConfig,
     [

@@ -521,7 +521,7 @@ export class AgentController {
   }
 
   isAgentTeamEnabled(): boolean { return this.agentTeamEnabled; }
-  setAgentTeamEnabled(enabled: boolean): void { this.agentTeamEnabled = enabled; this.toolPipeline.setCoordinatorMode(enabled); }
+  setAgentTeamEnabled(enabled: boolean): void { this.agentTeamEnabled = enabled; }
 
   private doctorParams() {
     const tools = this.toolPipeline.listTools();

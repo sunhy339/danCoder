@@ -107,7 +107,7 @@ export async function handleBridgeCoreApiRoutes(ctx: BridgeCoreRoutesContext): P
     }
     const text =
       agentTeam && !rawText.startsWith("/")
-        ? `${rawText}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`delegate_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
+        ? `${rawText}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request (Team Lead workflow):\n1. Break substantial multi-area work into independent, non-overlapping sub-tasks and delegate them in parallel via \`delegate_subagent\` (use \`use_worktree: true\` for parallel edits; roles: \`Explore\`, \`Plan\`, \`general-purpose\`).\n2. As Team Lead, you retain direct access to \`edit_file\`, \`write_file\`, and \`run_shell\` — handle lightweight glue edits, worktree merges, small tests, and fast local verification (\`npm test\` / \`tsc\`) directly yourself instead of spawning extra subagents for trivial follow-ups.\n3. Dispatch a \`Verification\` or \`Code-Reviewer\` subagent only when large multi-file changes genuinely warrant an independent fresh-context audit.\n</agent_team_directive>`
         : rawText;
     const reqAcpEngine =
       body.acpEngine && typeof body.acpEngine === "object" && typeof (body.acpEngine as Record<string, unknown>).agentId === "string"

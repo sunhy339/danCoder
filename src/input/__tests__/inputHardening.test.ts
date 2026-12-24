@@ -275,9 +275,17 @@ describe("slashCommands $ARGUMENTS replacement & hardening", () => {
     expect(ctrl.resumeSessionById(persistedId)).toBe(true);
     expect(ctrl.permissionGate.getMode()).toBe("dontAsk");
 
-    // 4. /team on updates coordinator mode on toolPipeline via setAgentTeamEnabled
+    // 4. /team on enables Agent Team Lead mode while retaining direct edit_file/write_file/run_shell tools
     await ctrl.submitInput("/team on");
     expect(ctrl.isAgentTeamEnabled()).toBe(true);
+    const teamToolNames = (
+      ctrl as unknown as { toolPipeline: { getToolSchemas(): Array<{ name: string }> } }
+    ).toolPipeline
+      .getToolSchemas()
+      .map((t) => t.name);
+    expect(teamToolNames).toContain("delegate_subagent");
+    expect(teamToolNames).toContain("edit_file");
+    expect(teamToolNames).toContain("run_shell");
 
     // 5. /trust status works
     await ctrl.submitInput("/trust status");

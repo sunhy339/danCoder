@@ -231,4 +231,44 @@ describe("SubagentRunner worktree diff, merge, conflict rollback, and follow-up"
     expect(runner.getWorktreeDiff(summary.id).merged).toBe(true);
     expect(runner.getWorktreeDiff(summary.id).available).toBe(false);
   });
+
+  it("allocates a unique worktree branch suffix on stale branch collision and trims irrelevant browser/web schemas on pure backend tasks", async () => {
+    const repoDir = initTempGitRepo();
+    // Simulate a stale branch left over from an earlier session with the exact same teammate name
+    execFileSync("git", ["branch", "dancoder-sub-backend-dev"], { cwd: repoDir, stdio: "ignore", windowsHide: true });
+
+    const seenToolSets: string[][] = [];
+    const mockProvider: LLMProvider = {
+      name: "mock-trim",
+      async *stream(req: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        seenToolSets.push(req.tools.map((t) => t.name));
+        yield { type: "text_delta", delta: "Implemented." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const runner = makeRunner(repoDir, mockProvider);
+    const delegateTool = runner.createTools().find((t) => t.name === "delegate_subagent")!;
+    const ctx = { workspaceRoot: repoDir, sessionId: "p5", sandbox: createSandboxBackend({ workspaceRoot: repoDir, sandboxMode: "local" } as DanCoderConfig) };
+
+    const res1 = await delegateTool.execute(
+      { name: "backend-dev", role: "general-purpose", task: "Add median(nums) to src/stats.js", read_only: false, use_worktree: true },
+      ctx,
+    );
+    expect(res1.isError).toBeFalsy();
+    const s1 = runner.listSummaries().find((s) => s.id === "backend-dev")!;
+    expect(s1.branchName).toMatch(/^dancoder-sub-backend-dev-[a-f0-9]{4}$/);
+    expect(seenToolSets[0]).not.toContain("web_browser_open");
+    expect(seenToolSets[0]).not.toContain("web_smoke_check");
+    expect(seenToolSets[0]).not.toContain("web_search");
+
+    // UI/browser task DOES receive browser & smoke tools
+    await delegateTool.execute(
+      { name: "ui-dev", role: "general-purpose", task: "Fix button layout in frontend page and take screenshot", read_only: false },
+      ctx,
+    );
+    expect(seenToolSets[1]).toContain("web_smoke_check");
+    expect(seenToolSets[1]).toContain("web_browser_open");
+    runner.cleanupWorktrees();
+  });
 });

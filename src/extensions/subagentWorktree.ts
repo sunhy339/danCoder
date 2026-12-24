@@ -57,8 +57,16 @@ export function createSubagentWorktree(
   const repoHash = crypto.createHash("sha1").update(path.resolve(workspaceRoot).toLowerCase()).digest("hex").slice(0, 10);
   const worktreesDir = path.join(os.homedir(), ".dancoder", "worktrees", repoHash);
   fs.mkdirSync(worktreesDir, { recursive: true });
-  const worktreePath = path.join(worktreesDir, agentId);
-  const branchName = `dancoder-sub-${agentId}`;
+  let slug = agentId;
+  let worktreePath = path.join(worktreesDir, slug);
+  let branchName = `dancoder-sub-${slug}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const branchExists = runGitSync(["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], workspaceRoot).ok;
+    if (!branchExists && !fs.existsSync(worktreePath)) break;
+    slug = `${agentId}-${crypto.randomBytes(2).toString("hex")}`;
+    worktreePath = path.join(worktreesDir, slug);
+    branchName = `dancoder-sub-${slug}`;
+  }
 
   const res = runGitSync(["worktree", "add", "-b", branchName, worktreePath], workspaceRoot);
   if (!res.ok) return { error: `git worktree add failed: ${res.out}` };

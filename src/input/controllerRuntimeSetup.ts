@@ -255,7 +255,6 @@ export function createControllerToolPipeline(host: ControllerSetupHost): ToolPip
     () => host.getSession().outputsDir,
     () => host.getSession().sessionId,
   );
-  pipeline.setCoordinatorMode(host.isAgentTeamEnabled());
   return pipeline;
 }
 

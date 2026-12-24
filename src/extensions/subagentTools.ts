@@ -217,18 +217,31 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           const childSession = new SessionStore(subSessionsRoot, childConfig.workspaceRoot, childConfig.model);
           const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
           const headlessBrowser = new HeadlessBrowserSession();
-          const taskExplicitlyRequestsSkill = /\bload_skill\b|@skill:/i.test(args.task);
-          const exposeSkillsToSubagent = !readOnly || taskExplicitlyRequestsSkill;
+          const roleLower = `${matchedRole?.id ?? ""} ${matchedRole?.name ?? ""} ${args.role}`.toLowerCase();
+          const isVerifierRole = /\b(?:verification|code-reviewer)\b/.test(roleLower);
+          const isExploreOrPlan = /\b(?:explore|plan)\b/.test(roleLower);
+          const taskLower = args.task.toLowerCase();
+          const matchedNamedSkill =
+            deps.skillLoader?.listSkills().some((s) => taskLower.includes(s.name.toLowerCase())) ?? false;
+          const exposeSkillsToSubagent = /\bload_skill\b|@skill:/i.test(args.task) || matchedNamedSkill;
+          const needsBrowserTools =
+            isVerifierRole ||
+            /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot|playwright|vite|react|vue|dom|layout|button)\b|页面|界面|前端|浏览器|截图|原型|弹窗|按钮/i.test(args.task);
+          const needsWebTools =
+            isExploreOrPlan ||
+            /https?:\/\/|\b(?:web|search|online|market|competitor|docs?|documentation|latest|benchmark|pricing)\b|调研|搜索|竞品|联网|官网|文档/i.test(args.task);
+          const isTeamMode = deps.isTeamModeEnabled ? deps.isTeamModeEnabled() : true;
           const skillTools =
             exposeSkillsToSubagent && deps.skillLoader && deps.skillLoader.listSkills().length > 0
               ? [createSubagentSkillTool(deps.skillLoader)]
               : [];
-          const { createWebSmokeTool } = await import("./webSmokeVerifier.js");
+          const browserTools = needsBrowserTools
+            ? [(await import("./webSmokeVerifier.js")).createWebSmokeTool({ deferred: false }), ...headlessBrowser.createTools({ deferred: false })]
+            : [];
           const allBuiltin = [
             ...createBuiltinTools({ fileStateTracker: childFileTracker }),
-            ...createWebTools(deps.config.webSearch),
-            createWebSmokeTool({ deferred: false }),
-            ...headlessBrowser.createTools({ deferred: false }),
+            ...(needsWebTools ? createWebTools(deps.config.webSearch) : []),
+            ...browserTools,
             ...skillTools,
           ];
           const roleTools = matchedRole?.tools;
@@ -247,7 +260,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               return true;
             }),
             ...(deps.getReadOnlyLspTools?.() ?? []),
-            ...teamHub.createTools(agentId),
+            ...(isTeamMode ? teamHub.createTools(agentId) : []),
           ];
           const parentMode = deps.parentPermissionGate.getMode();
           const effectiveChildMode = readOnly ? "plan" : isBackground && parentMode !== "bypass" ? "dontAsk" : childConfig.permissionMode;
@@ -377,7 +390,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                     })
                   : { contractBlock: "", waitedIds: [], timedOutIds: [] };
               const forkedBlock = args.fork_context ? buildForkedContextSummary(deps.getParentMessages?.()) : "";
-              const teamBlock = buildTeammatePromptAddendum(agentId, host.listSummaries()).trim();
+              const teamBlock = isTeamMode ? buildTeammatePromptAddendum(agentId, host.listSummaries()).trim() : "";
               const wtHint = worktreePath ? `[Isolated Git Worktree: ${worktreePath} (branch: ${branchName})]` : "";
               const effectiveTask = [
                 upstreamContracts.contractBlock,
