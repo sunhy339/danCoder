@@ -83,6 +83,9 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   let bgReads = 0;
   let subagents = 0;
   let subagentWaits = 0;
+  let worktreeDiffs = 0;
+  let worktreeMerges = 0;
+  let worktreeDiscards = 0;
   let skills = 0;
   let reads = 0;
   let searches = 0;
@@ -144,8 +147,16 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
     } else if (info.category === "shell") {
       shells++;
     } else if (info.category === "subagent") {
-      if (effName === "check_subagent") subagentWaits++;
-      else subagents++;
+      if (effName === "check_subagent") {
+        subagentWaits++;
+      } else if (effName === "manage_subagent_worktree") {
+        const act = typeof it.args?.action === "string" ? it.args.action.toLowerCase() : "";
+        if (act === "merge") worktreeMerges++;
+        else if (act === "discard") worktreeDiscards++;
+        else worktreeDiffs++;
+      } else {
+        subagents++;
+      }
     } else if (info.category === "read") {
       reads++;
     } else if (info.category === "search") {
@@ -190,6 +201,9 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   if (shells > 0) parts.push(`运行 ${shells} 条命令`);
   if (subagents > 0) parts.push(`委派 ${subagents} 个子代理`);
   if (subagentWaits > 0) parts.push(`等待 ${subagentWaits} 个子代理`);
+  if (worktreeDiffs > 0) parts.push(`检查 ${worktreeDiffs} 个子代理分支`);
+  if (worktreeMerges > 0) parts.push(`合并 ${worktreeMerges} 个子代理分支`);
+  if (worktreeDiscards > 0) parts.push(`清理 ${worktreeDiscards} 个子代理分支`);
   if (searches > 0) parts.push(`搜索 ${searches} 次`);
   if (browserChecks > 0) parts.push(`页面检查 ${browserChecks} 次`);
   if (webs > 0) parts.push(`联网检索 ${webs} 次`);

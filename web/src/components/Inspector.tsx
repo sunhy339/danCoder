@@ -158,7 +158,7 @@ export const Inspector: React.FC<InspectorProps> = ({
     return () => { dirRequestRef.current?.abort(); };
   }, [state.workspaceRoot]);
 
-  useEffect(() => { refreshExpandedDirs(); }, [state.checkpoints.length]);
+  useEffect(() => { refreshExpandedDirs(); }, [state.checkpoints.length, state.subagents?.length ?? 0]);
 
   useEffect(() => {
     const wasRunning = prevRunningRef.current;
@@ -168,6 +168,15 @@ export const Inspector: React.FC<InspectorProps> = ({
       void loadGitChanges();
     }
   }, [isAgentRunning]);
+
+  useEffect(() => {
+    if (!isAgentRunning || activeTab !== "files") return;
+    const timer = window.setInterval(() => {
+      refreshExpandedDirs();
+      void loadGitChanges();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [isAgentRunning, activeTab]);
 
   useEffect(() => {
     void loadGitChanges();

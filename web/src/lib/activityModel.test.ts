@@ -332,5 +332,14 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     const wait2 = makeTool({ id: "w2", callId: "cw2", toolName: "check_subagent", args: { agent_id: "tests-docs", wait: true } });
     expect(describeTool(wait2)).toMatchObject({ verb: "等待子代理", target: "tests-docs", label: "等待子代理 · tests-docs" });
     expect(buildGroupSummary([wait1, wait2]).title).toBe("等待 2 个子代理");
+
+    // manage_subagent_worktree reports branch diff/merge cleanly instead of "委派 N 个子代理", and team messages render in Chinese
+    const wt1 = makeTool({ id: "wt1", callId: "cwt1", toolName: "manage_subagent_worktree", args: { agent_id: "core", action: "diff" } });
+    const wt2 = makeTool({ id: "wt2", callId: "cwt2", toolName: "manage_subagent_worktree", args: { agent_id: "frontend", action: "diff" } });
+    const wt3 = makeTool({ id: "wt3", callId: "cwt3", toolName: "manage_subagent_worktree", args: { agent_id: "core", action: "merge" } });
+    const wt4 = makeTool({ id: "wt4", callId: "cwt4", toolName: "manage_subagent_worktree", args: { agent_id: "frontend", action: "merge" } });
+    expect(buildGroupSummary([wt1, wt2]).title).toBe("检查 2 个子代理分支");
+    expect(buildGroupSummary([wt3, wt4]).title).toBe("合并 2 个子代理分支");
+    expect(formatSubagentStep("team_post_message: Delivered message msg-91bcfeff (to coordinator)")).toBe("已向团队汇报进度");
   });
 });

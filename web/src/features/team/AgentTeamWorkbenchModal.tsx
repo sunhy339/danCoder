@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Users } from "lucide-react";
 import type { DropdownOption } from "../../components/Dropdown";
 import { ApprovalCard } from "../../components/chat/ChatCards";
@@ -198,8 +199,8 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
     setDrawerOpen(true);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--dc-bg)]">
+  const modalContent = (
+    <div className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--dc-bg)]">
       {focusedMemberView && displayedSnapshot && activeMember ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <TeamMemberChatView
@@ -321,4 +322,6 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
       />
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 };

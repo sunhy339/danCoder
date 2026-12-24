@@ -269,6 +269,57 @@ describe("SubagentRunner worktree diff, merge, conflict rollback, and follow-up"
     );
     expect(seenToolSets[1]).toContain("web_smoke_check");
     expect(seenToolSets[1]).toContain("web_browser_open");
+
+    // Partial isolated worktree UI subagent does NOT receive browser tools (lead verifies after merge)
+    await delegateTool.execute(
+      { name: "ui-wt", role: "general-purpose", task: "Build frontend index.html page", read_only: false, use_worktree: true },
+      ctx,
+    );
+    expect(seenToolSets[2]).not.toContain("web_browser_open");
     runner.cleanupWorktrees();
+  });
+
+  it("blocks worktree spawn on uncommitted contract files and excludes __pycache__/*.pyc on worktree auto-commit", async () => {
+    const repoDir = initTempGitRepo();
+    fs.writeFileSync(path.join(repoDir, "TASKPULSE_CONTRACT.md"), "# Contract\n", "utf8");
+
+    const mockProvider: LLMProvider = {
+      name: "mock-contract-guard",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield { type: "text_delta", delta: "Done." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+    const runner = makeRunner(repoDir, mockProvider);
+    const delegateTool = runner.createTools().find((t) => t.name === "delegate_subagent")!;
+    const ctx = { workspaceRoot: repoDir, sessionId: "p6", sandbox: createSandboxBackend({ workspaceRoot: repoDir, sandboxMode: "local" } as DanCoderConfig) };
+
+    const blocked = await delegateTool.execute(
+      { name: "core", role: "general-purpose", task: "Implement backend per TASKPULSE_CONTRACT.md", read_only: false, use_worktree: true },
+      ctx,
+    );
+    expect(blocked.isError).toBe(true);
+    expect(blocked.output).toContain("TASKPULSE_CONTRACT.md");
+
+    // Commit contract, then worktree spawn succeeds and merge skips __pycache__/*.pyc
+    execFileSync("git", ["add", "TASKPULSE_CONTRACT.md"], { cwd: repoDir, stdio: "ignore", windowsHide: true });
+    execFileSync("git", ["commit", "-m", "chore: commit contract"], { cwd: repoDir, stdio: "ignore", windowsHide: true });
+
+    const ok = await delegateTool.execute(
+      { name: "core", role: "general-purpose", task: "Implement backend per TASKPULSE_CONTRACT.md", read_only: false, use_worktree: true },
+      ctx,
+    );
+    expect(ok.isError).toBeFalsy();
+    const s = runner.listSummaries().find((x) => x.id === "core")!;
+    const diffBefore = runner.getWorktreeDiff(s.id);
+    const wtDir = diffBefore.worktreePath!;
+    fs.mkdirSync(path.join(wtDir, "backend", "__pycache__"), { recursive: true });
+    fs.writeFileSync(path.join(wtDir, "backend", "models.py"), "x = 1\n", "utf8");
+    fs.writeFileSync(path.join(wtDir, "backend", "__pycache__", "models.cpython-314.pyc"), "bytecode", "utf8");
+
+    const merged = runner.mergeWorktree(s.id);
+    expect(merged.ok).toBe(true);
+    expect(merged.mergedFiles).toContain("backend/models.py");
+    expect(merged.mergedFiles?.some((f) => f.includes("__pycache__") || f.endsWith(".pyc"))).toBe(false);
   });
 });

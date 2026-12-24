@@ -50,6 +50,11 @@ export function formatSubagentStep(step?: string): string {
   if (skillXmlMatch) return `加载技能 ${skillXmlMatch[1]}`;
   const skillCallMatch = /^load_skill\(\s*\{\s*"name"\s*:\s*"([^"]+)"/i.exec(raw);
   if (skillCallMatch) return `加载技能 ${skillCallMatch[1]}`;
+  if (/^team_post_message(?:\s*:|\s*\()/i.test(raw)) return "已向团队汇报进度";
+  if (/^team_read_messages(?:\s*:|\s*\()/i.test(raw)) return "查阅团队消息";
+  if (/^team_task_board(?:\s*:|\s*\()/i.test(raw)) return "更新共享任务板";
+  if (/^web_browser_(?:open|snapshot|act)|^web_smoke_check/i.test(raw)) return "浏览器页面验证";
+  if (/^manage_subagent_worktree/i.test(raw)) return "处理子代理分支";
   const cleaned = raw
     .replace(/^load_skill:\s*/i, "加载技能 ")
     .replace(/^write_file:\s*(?:Wrote\s+)?/i, "写入 ")

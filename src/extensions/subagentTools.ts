@@ -36,7 +36,7 @@ import type { TeamCollaborationHub } from "./teamCollaboration.js";
 import type { SubagentQueue } from "./subagentQueue.js";
 import type { SubagentDependencies, SubagentRecord, SubagentRunner } from "./subagentRunner.js";
 import { extractFallbackAssistantText, type SubagentSummaryItem } from "./subagentPersistence.js";
-import { createSubagentWorktree, runGitSync } from "./subagentWorktree.js";
+import { checkWorktreeContractSync, createSubagentWorktree, runGitSync } from "./subagentWorktree.js";
 
 export interface SubagentToolsHost {
   runner: SubagentRunner;
@@ -114,7 +114,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
         model: { type: "string", description: `Optional model override for this subagent (configured: ${modelCatalog}; supports 'profile:model' syntax). Defaults to role/main model.` },
         reasoning_effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"], description: "Optional reasoning effort override" },
         read_only: { type: "boolean", description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)" },
-        max_steps: { type: "integer", description: "Max ReAct steps (default 20 read-only / 35 writable, max 80)" },
+        max_steps: { type: "integer", description: "Max ReAct steps (default 16 for isolated worktree [max 24], 20 read-only, 28 writable)" },
         background: { type: "boolean", description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy." },
         use_worktree: { type: "boolean", description: "If true (requires read_only=false), creates an isolated git worktree branch (merge via manage_subagent_worktree)" },
         fork_context: { type: "boolean", description: "If true, inherits a compact summary of the coordinator's inspected files & recent findings to skip redundant reads" },
@@ -141,7 +141,9 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               matchedRole.disallowedTools?.some((t) => t.toLowerCase() === "write_file"),
           );
           const readOnly = roleRequiresShellVerify ? false : (args.read_only ?? matchedRole?.readOnly ?? true);
-          const maxStepsCap = Math.max(20, Math.min(deps.config.subagentMaxSteps ?? 80, 200));
+          const maxStepsCap = args.use_worktree
+            ? Math.max(16, Math.min(deps.config.subagentMaxSteps ?? 24, 24))
+            : Math.max(20, Math.min(deps.config.subagentMaxSteps ?? 80, 200));
           const defaultSteps = readOnly ? 20 : args.use_worktree ? 16 : 28;
           const maxSteps = Math.min(args.max_steps ?? defaultSteps, maxStepsCap);
           const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
@@ -158,6 +160,8 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
 
           if (args.use_worktree) {
             if (readOnly) return { output: "use_worktree=true requires read_only=false.", isError: true };
+            const syncErr = checkWorktreeContractSync(deps.config.workspaceRoot, args.task);
+            if (syncErr) return { output: syncErr, isError: true };
             const wt = createSubagentWorktree(deps.config.workspaceRoot, agentId);
             if ("error" in wt) return { output: wt.error, isError: true };
             effectiveWorkspace = wt.worktreePath;
@@ -232,7 +236,8 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           const exposeSkillsToSubagent = /\bload_skill\b|@skill:/i.test(args.task) || matchedNamedSkill;
           const needsBrowserTools =
             isVerifierRole ||
-            /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot|playwright|vite|react|vue|dom|layout|button)\b|页面|界面|前端|浏览器|截图|原型|弹窗|按钮/i.test(args.task);
+            (!worktreePath &&
+              /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot|playwright|vite|react|vue|dom|layout|button)\b|页面|界面|前端|浏览器|截图|原型|弹窗|按钮/i.test(args.task));
           const needsWebTools =
             isExploreOrPlan ||
             /https?:\/\/|\b(?:web|search|online|market|competitor|docs?|documentation|latest|benchmark|pricing)\b|调研|搜索|竞品|联网|官网|文档/i.test(args.task);
@@ -418,7 +423,9 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                 .filter(Boolean)
                 .join("\n\n");
 
-              const result = await childLoop.runTurn(childSession, effectiveTask, ac.signal);
+              const result = await childLoop.runTurn(childSession, effectiveTask, ac.signal, undefined, {
+                disableExitVerificationGates: Boolean(worktreePath),
+              });
               record.tokens = Math.max(record.tokens, result.usage.totalTokens);
               record.finishedAt = Date.now();
               record.status = result.aborted ? "aborted" : "done";

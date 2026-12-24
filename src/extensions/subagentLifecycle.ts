@@ -341,7 +341,7 @@ export function revivePersistedSubagent(params: {
   const childConfig: DanCoderConfig = {
     ...deps.config,
     workspaceRoot: effectiveWorkspace,
-    maxStepsPerTurn: readOnly ? 20 : 35,
+    maxStepsPerTurn: readOnly ? 20 : worktreeExists ? 24 : 35,
     permissionMode: readOnly ? "plan" : deps.parentPermissionGate.getMode(),
     model,
   };
@@ -369,7 +369,9 @@ export function revivePersistedSubagent(params: {
   const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
   const headlessBrowser = new HeadlessBrowserSession();
   const roleLower = `${matchedRole?.id ?? ""} ${matchedRole?.name ?? ""} ${persisted.role}`.toLowerCase();
-  const needsBrowser = /\b(?:verification|code-reviewer)\b/.test(roleLower) || /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot)\b|页面|前端|浏览器/i.test(persisted.task);
+  const needsBrowser =
+    /\b(?:verification|code-reviewer)\b/.test(roleLower) ||
+    (!worktreeExists && /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot)\b|页面|前端|浏览器/i.test(persisted.task));
   const needsSkill = /\bload_skill\b|@skill:/i.test(persisted.task);
   const skillTool = needsSkill && deps.skillLoader && deps.skillLoader.listSkills().length > 0 ? [createSubagentSkillTool(deps.skillLoader)] : [];
   const allBuiltin = [
@@ -434,7 +436,7 @@ export function revivePersistedSubagent(params: {
     () => [],
     () => 0,
     undefined,
-    readOnly
+    readOnly || worktreeExists
       ? undefined
       : (_paths, sig) =>
           runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),

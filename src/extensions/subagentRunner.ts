@@ -273,7 +273,9 @@ export class SubagentRunner {
     const followUpPromise = this.turn.run(rec, () =>
       Promise.resolve().then(async () => {
         try {
-          const res = await rec.loop.runTurn(rec.session, message, ac.signal);
+          const res = await rec.loop.runTurn(rec.session, message, ac.signal, undefined, {
+            disableExitVerificationGates: Boolean(rec.worktreePath),
+          });
           rec.tokens = Math.max(rec.tokens, res.usage.totalTokens);
           rec.finishedAt = Date.now();
           rec.status = res.aborted ? "aborted" : "done";

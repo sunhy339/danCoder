@@ -44,6 +44,53 @@ export function runGitSync(args: string[], cwd: string): { ok: boolean; out: str
   }
 }
 
+const IGNORED_WORKTREE_JUNK_RE =
+  /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.dancoder|node_modules|\.DS_Store)(?:\/|$)|\.py[cod]$/i;
+
+export function isIgnoredWorktreeJunkPath(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  return !norm || IGNORED_WORKTREE_JUNK_RE.test(norm);
+}
+
+/**
+ * Detects uncommitted non-junk files in the main workspace that a `use_worktree=true`
+ * subagent expects to read (explicitly referenced by filename/path in `taskText`, or
+ * shared contract docs such as `*_CONTRACT.md` / `contract.md`). Because git worktrees
+ * branch from HEAD, uncommitted files on the main branch are invisible inside worktrees.
+ */
+export function findUncommittedReferencedFiles(workspaceRoot: string, taskText: string): string[] {
+  const st = runGitSync(["status", "--porcelain", "-uall"], workspaceRoot);
+  if (!st.ok || !st.out.trim()) return [];
+  const lowerTask = (taskText || "").toLowerCase();
+  const hits: string[] = [];
+  for (const line of st.out.split(/\r?\n/)) {
+    if (line.length < 4) continue;
+    const rawPath = line.slice(3).trim().replace(/^"(.*)"$/, "$1");
+    const filePath = rawPath.includes(" -> ") ? rawPath.split(" -> ").pop()!.trim() : rawPath;
+    if (!filePath || isIgnoredWorktreeJunkPath(filePath)) continue;
+    const norm = filePath.replace(/\\/g, "/");
+    const base = path.posix.basename(norm);
+    const isContractDoc = /(?:^|[_-])contract(?:\.[a-z0-9]+)?$/i.test(base);
+    const isReferenced =
+      lowerTask.includes(norm.toLowerCase()) ||
+      (base.length >= 5 && lowerTask.includes(base.toLowerCase()));
+    if (isContractDoc || isReferenced) {
+      hits.push(norm);
+    }
+  }
+  return [...new Set(hits)];
+}
+
+export function checkWorktreeContractSync(workspaceRoot: string, taskText: string): string | null {
+  const missing = findUncommittedReferencedFiles(workspaceRoot, taskText);
+  if (missing.length === 0) return null;
+  return (
+    `Cannot spawn isolated worktree yet: main workspace has uncommitted shared/referenced file(s) [${missing.join(", ")}] ` +
+    `that worktrees branched from HEAD will NOT see. Commit them on the current branch first ` +
+    `(e.g. git add ${missing.join(" ")} && git commit -m "chore: commit shared contract"), then call delegate_subagent(use_worktree=true).`
+  );
+}
+
 export function createSubagentWorktree(
   workspaceRoot: string,
   agentId: string,
@@ -140,14 +187,14 @@ export function getSubagentWorktreeDiff(params: {
     if (committedDiff.ok && committedDiff.out) diffChunks.push(committedDiff.out);
   }
 
-  const wtStatus = runGitSync(["status", "--porcelain"], worktreePath);
+  const wtStatus = runGitSync(["status", "--porcelain", "-uall"], worktreePath);
   const untrackedFiles: string[] = [];
   if (wtStatus.ok && wtStatus.out) {
     for (const line of wtStatus.out.split(/\r?\n/)) {
       if (line.length < 4) continue;
       const code = line.slice(0, 2).trim() || "M";
       const filePath = line.slice(3).trim().replace(/^"(.*)"$/, "$1");
-      if (!filePath) continue;
+      if (!filePath || isIgnoredWorktreeJunkPath(filePath)) continue;
       fileMap.set(filePath, code === "??" ? "A" : code);
       if (code === "??") untrackedFiles.push(filePath);
     }
@@ -204,16 +251,26 @@ export function mergeSubagentWorktree(params: {
   const root = params.workspaceRoot;
   const shouldCleanup = params.options?.cleanup !== false;
 
-  const wtStatus = runGitSync(["status", "--porcelain"], worktreePath);
+  const wtStatus = runGitSync(["status", "--porcelain", "-uall"], worktreePath);
   if (wtStatus.ok && wtStatus.out.trim().length > 0) {
-    const addRes = runGitSync(["add", "-A"], worktreePath);
-    if (!addRes.ok) return { ok: false, error: `Worktree git add 失败: ${addRes.out}` };
-    const commitRes = runGitSync(
-      ["-c", "user.name=DanCoder", "-c", "user.email=dancoder@local", "commit", "-m", `subagent(${params.id}): apply isolated worktree changes`],
-      worktreePath,
-    );
-    if (!commitRes.ok && !/nothing to commit/i.test(commitRes.out)) {
-      return { ok: false, error: `Worktree 自动提交失败: ${commitRes.out}` };
+    const pathsToStage: string[] = [];
+    for (const line of wtStatus.out.split(/\r?\n/)) {
+      if (line.length < 4) continue;
+      const rawPath = line.slice(3).trim().replace(/^"(.*)"$/, "$1");
+      const filePath = rawPath.includes(" -> ") ? rawPath.split(" -> ").pop()!.trim() : rawPath;
+      if (!filePath || isIgnoredWorktreeJunkPath(filePath)) continue;
+      pathsToStage.push(filePath);
+    }
+    if (pathsToStage.length > 0) {
+      const addRes = runGitSync(["add", "-A", "--", ...pathsToStage], worktreePath);
+      if (!addRes.ok) return { ok: false, error: `Worktree git add 失败: ${addRes.out}` };
+      const commitRes = runGitSync(
+        ["-c", "user.name=DanCoder", "-c", "user.email=dancoder@local", "commit", "-m", `subagent(${params.id}): apply isolated worktree changes`],
+        worktreePath,
+      );
+      if (!commitRes.ok && !/nothing to commit/i.test(commitRes.out)) {
+        return { ok: false, error: `Worktree 自动提交失败: ${commitRes.out}` };
+      }
     }
   }
 

@@ -124,7 +124,7 @@ export class ReActLoop {
     userText: string,
     abortSignal: AbortSignal,
     images?: ImageAttachment[],
-    options?: { skipAppendUserMessage?: boolean },
+    options?: { skipAppendUserMessage?: boolean; disableExitVerificationGates?: boolean },
   ): Promise<{
     finalText: string;
     aborted: boolean;
@@ -478,6 +478,7 @@ export class ReActLoop {
               onBeforeStop: this.onBeforeStop,
               runIndependentVerifier: this.runIndependentVerifier,
               hasActiveBackgroundWork: this.hasActiveBackgroundWork,
+              disableExitVerificationGates: options?.disableExitVerificationGates,
             },
             state: sharedState,
             session,

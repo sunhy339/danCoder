@@ -77,6 +77,7 @@ export interface StopGateDeps {
     turnEvidence?: VerificationEvidence[],
   ) => Promise<{ passed: boolean; summary: string; blockingIssues: string[] }>;
   hasActiveBackgroundWork?: () => boolean;
+  disableExitVerificationGates?: boolean;
 }
 
 export type StopGateDecision =
@@ -162,9 +163,11 @@ export async function runPostReplyStopGates(params: {
     return { action: "break", finalText: "" };
   }
 
-  // 3c. Deterministic Auto-Verification Sensor & Hard Verification Gate (up to 2 blocks; deferred while background subagents are active)
+  // 3c. Deterministic Auto-Verification Sensor & Hard Verification Gate (up to 2 blocks; deferred while background subagents are active or inside partial worktree slices)
   const bgActive = Boolean(deps.hasActiveBackgroundWork?.());
+  const skipExitVerifyGates = Boolean(deps.disableExitVerificationGates);
   if (
+    !skipExitVerifyGates &&
     !bgActive &&
     state.codeFilesModified &&
     !state.verifiedAfterEdit &&
@@ -238,6 +241,7 @@ export async function runPostReplyStopGates(params: {
     const coalescedNotices: string[] = [];
 
     if (
+      !skipExitVerifyGates &&
       !bgActive &&
       state.codeFilesModified &&
       state.verifiedAfterEdit &&
