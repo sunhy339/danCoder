@@ -28,6 +28,7 @@ export interface MessageEntryRendererProps {
   timeline: TimelineItem[];
   timelineIndexById: Map<string, number>;
   busy: boolean;
+  hasCheckpoint?: boolean;
   highlightedItemId: string | null;
   expandedCompactIds: Record<string, boolean>;
   pendingApprovalCallIds: Set<string>;
@@ -60,6 +61,7 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
   timeline,
   timelineIndexById,
   busy,
+  hasCheckpoint,
   highlightedItemId,
   expandedCompactIds,
   pendingApprovalCallIds,
@@ -335,10 +337,35 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
   }
 
   if (!item.isError && item.text.trim() === "已停止") {
+    const isLatestStopped = entryIdx === totalEntries - 1 && !busy;
     return (
       <TimelineItemBoundary itemId={item.id}>
-        <div ref={(el) => registerItemNode(item.id, el)} className="py-1.5 text-center text-[12px] text-zinc-400 select-none">
-          已停止
+        <div
+          ref={(el) => registerItemNode(item.id, el)}
+          className="flex flex-wrap items-center justify-center gap-2 py-1.5 text-[12px] text-zinc-400 select-none"
+        >
+          <span>已停止</span>
+          {isLatestStopped && (
+            <>
+              {hasCheckpoint && (
+                <button
+                  type="button"
+                  onClick={() => onQuickCommand("/undo")}
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>撤回本轮 (/undo)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onRetry("continue")}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+              >
+                <span>继续</span>
+              </button>
+            </>
+          )}
         </div>
       </TimelineItemBoundary>
     );

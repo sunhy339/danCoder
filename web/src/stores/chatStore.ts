@@ -1,10 +1,9 @@
 import { TimelineHistory } from "./timelineHistory";
-import { appendStreamText, updateTool } from "./streamText";
 import { createUseChatStore, shallowEqual } from "./useChatStore";
-import { attachTurnVerification, getActiveTurnId, hasVerificationMetadataUpdate, trackTurnStreamEvent } from "../lib/verificationUi";
+import { hasVerificationMetadataUpdate } from "../lib/verificationUi";
+import { reduceChatServerEvent, type SessionStreamCursors } from "./chatEventReducer";
 import {
   hydrateBaseTimeline,
-  isNoisyInternalNotice,
   mergeAuthoritativePendingItems,
   sealRunningTimelineItems,
   visibleHistoryItem,
@@ -19,13 +18,6 @@ import {
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type { ActiveGoalState, AgentRuntimeStatus, ChatStoreCallbacks, ChatStoreSnapshot, ConnectionStatus, QueuedSteerItem, SessionTabItem };
-
-interface SessionStreamCursors {
-  activeAssistantId: string | null;
-  activeThinkingId: string | null;
-  activeStepStreamIds: Set<string>;
-  lastThinkingStep: number;
-}
 
 /**
  * Decoupled, unit-testable frontend state store (using React 18 useSyncExternalStore).
@@ -274,317 +266,33 @@ export class ChatStore {
    * Pure event reducer for server-sent events from /api/events.
    */
   applyServerEvent(ev: Record<string, any>, callbacks?: ChatStoreCallbacks): void {
-    const activeSid = this.snapshot.appState?.sessionId ?? "";
-    const evSid: string = typeof ev.sessionId === "string" && ev.sessionId ? ev.sessionId : activeSid;
-
-    const updateTarget = (updater: (prev: TimelineItem[]) => TimelineItem[]) => {
-      if (evSid) this.setSessionTimeline(evSid, updater);
-    };
-
-    const bumpTokensPerSec = (delta: string) => {
-      const nowTs = Date.now();
-      if (!this.streamMetrics.startedAt || nowTs - this.streamMetrics.lastDeltaAt > 3000) {
-        this.streamMetrics = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
-      }
-      this.streamMetrics.lastDeltaAt = nowTs;
-      this.streamMetrics.chars += delta.length;
-      const elapsedS = Math.max(0.25, (nowTs - this.streamMetrics.startedAt) / 1000);
-      return Math.max(1, Math.round(this.streamMetrics.chars / 3.5 / elapsedS));
-    };
-
-    trackTurnStreamEvent(evSid, ev);
-    switch (ev.type) {
-      case "sync_state": {
-        if (ev.state) {
-          this.applyAuthoritativeState(ev.state as AppState);
-        }
-        break;
-      }
-      case "state_snapshot":
-      case "state_sync": {
-        if (ev.state) {
-          this.applyAuthoritativeState(ev.state as AppState, {
-            forceHydrate: Boolean(ev.forceHydrate),
-          });
-        }
-        break;
-      }
-      case "thinking_delta":
-      case "text_delta": {
-        const delta = String(ev.delta ?? "");
-        const tokensPerSec = bumpTokensPerSec(delta);
-        if (!evSid) {
-          this.setSnapshot({ tokensPerSec });
-          break;
-        }
-        const cur = this.getCursors(evSid);
-        const thinking = ev.type === "thinking_delta";
-        const now = Date.now();
-        let items = this.snapshot.timelinesBySession[evSid] ?? [];
-        if (!thinking && cur.activeThinkingId) {
-          const tid = cur.activeThinkingId;
-          cur.activeThinkingId = null;
-          items = items.map((it) =>
-            it.id === tid && it.kind === "thinking"
-              ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-              : it,
-          );
-        }
-        const cursor = thinking ? "activeThinkingId" : "activeAssistantId";
-        const curId = cur[cursor];
-        if (curId) {
-          items = appendStreamText(items, curId, thinking ? "thinking" : "assistant", delta);
-        } else {
-          const id = this.nextId();
-          cur[cursor] = id;
-          cur.activeStepStreamIds.add(id);
-          items = [...items, thinking
-            ? { id, kind: "thinking", text: delta, streaming: true, startedAt: now }
-            : { id, kind: "assistant", text: delta, timestamp: now, turnId: getActiveTurnId(evSid) }];
-        }
-        this.setSnapshot({
-          tokensPerSec,
-          timelinesBySession: this.pruneTimelines({ ...this.snapshot.timelinesBySession, [evSid]: items }, evSid),
-        });
-        break;
-      }
-      case "stream_reset": {
-        const cur = this.getCursors(evSid);
-        const dropIds = new Set<string>(cur.activeStepStreamIds);
-        if (cur.activeAssistantId) dropIds.add(cur.activeAssistantId);
-        if (cur.activeThinkingId) dropIds.add(cur.activeThinkingId);
-        const dropCallIds = new Set<string>(
-          Array.isArray(ev.discardedCallIds) ? ev.discardedCallIds.map(String) : [],
-        );
-        if (dropIds.size > 0 || dropCallIds.size > 0) {
-          updateTarget((prev) =>
-            prev.filter((it) => {
-              if (dropIds.has(it.id)) return false;
-              if (it.kind === "tool" && dropCallIds.has(it.callId)) return false;
-              return true;
-            }),
-          );
-        }
-        this.resetStreamCursors(evSid);
-        break;
-      }
-      case "tool_start": {
-        const cur = this.getCursors(evSid);
-        cur.activeAssistantId = null;
-        const tid = cur.activeThinkingId;
-        cur.activeThinkingId = null;
-        const now = Date.now();
-        updateTarget((prev) => {
-          const cleaned = prev.map((it) =>
-            (tid && it.id === tid && it.kind === "thinking") || (it.kind === "thinking" && it.streaming)
-              ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-              : it,
-          );
-          if (cleaned.some((it) => it.kind === "tool" && it.callId === ev.callId)) {
-            return cleaned;
+    reduceChatServerEvent(
+      {
+        getSnapshot: () => this.snapshot,
+        setSnapshot: (patch) => this.setSnapshot(patch),
+        nextId: () => this.nextId(),
+        getCursors: (sid) => this.getCursors(sid),
+        resetStreamCursors: (sid) => this.resetStreamCursors(sid),
+        setSessionTimeline: (sid, updater) => this.setSessionTimeline(sid, updater),
+        pruneTimelines: (map, keepSid) => this.pruneTimelines(map, keepSid),
+        applyAuthoritativeState: (nextState, opts) => this.applyAuthoritativeState(nextState, opts),
+        setNotifications: (updater) => this.setNotifications(updater),
+        getPrevBusy: () => this.prevBusy,
+        setPrevBusy: (next) => { this.prevBusy = next; },
+        bumpTokensPerSec: (delta) => {
+          const nowTs = Date.now();
+          if (!this.streamMetrics.startedAt || nowTs - this.streamMetrics.lastDeltaAt > 3000) {
+            this.streamMetrics = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
           }
-          return [
-            ...cleaned,
-            {
-              id: this.nextId(),
-              kind: "tool",
-              callId: ev.callId,
-              toolName: ev.toolName,
-              args: ev.args ?? {},
-              status: "running",
-              output: "",
-              startedAt: now,
-            },
-          ];
-        });
-        break;
-      }
-      case "tool_output_delta": {
-        const MAX_STREAM_OUT = 65_536;
-        updateTarget((prev) => updateTool(prev, ev.callId, (it) => {
-          const combined = it.output + String(ev.chunk ?? "");
-          const output = combined.length > MAX_STREAM_OUT
-            ? `...[earlier output truncated]\n${combined.slice(-MAX_STREAM_OUT)}` : combined;
-          return { ...it, output };
-        }));
-        break;
-      }
-      case "tool_end": {
-        const endNow = Date.now();
-        updateTarget((prev) => updateTool(prev, ev.callId, (it) => {
-          const { startedAt } = it as { startedAt?: number };
-          return {
-            ...it,
-            status: ev.isError ? "error" : "ok", output: ev.output || ev.summary || "", diff: ev.diff,
-            ...(Array.isArray(ev.images) && ev.images.length > 0 ? { images: ev.images } : {}),
-            durationMs: typeof ev.durationMs === "number" && ev.durationMs > 0
-              ? ev.durationMs
-              : startedAt ? Math.max(1, endNow - startedAt) : it.durationMs,
-          };
-        }));
-        callbacks?.onRefreshState?.();
-        break;
-      }
-      case "ask_approval": {
-        updateTarget((prev) => {
-          if (prev.some((it) => it.kind === "approval" && it.request.callId === ev.request?.callId)) return prev;
-          return [...prev, { id: this.nextId(), kind: "approval", request: ev.request }];
-        });
-        callbacks?.onNotify?.(
-          "DanCoder 等待你的审批",
-          `工具 ${ev.request?.toolName || ""} 需要确认后继续执行`,
-          true,
-        );
-        break;
-      }
-      case "ask_user_question": {
-        updateTarget((prev) => {
-          if (prev.some((it) => it.kind === "question" && it.questionId === ev.id)) return prev;
-          return [...prev, { id: this.nextId(), kind: "question", questionId: ev.id, request: ev.request }];
-        });
-        callbacks?.onNotify?.("DanCoder 有问题需要你确认", ev.request?.question || "请返回窗口选择方案", true);
-        break;
-      }
-      case "ask_plan_approval": {
-        updateTarget((prev) => {
-          if (prev.some((it) => it.kind === "plan_approval" && it.planId === ev.id)) return prev;
-          return [...prev, { id: this.nextId(), kind: "plan_approval", planId: ev.id, plan: ev.plan }];
-        });
-        break;
-      }
-      case "ask_continue": {
-        updateTarget((prev) => {
-          if (prev.some((it) => it.kind === "continue" && it.continueId === ev.id)) return prev;
-          return [
-            ...prev,
-            {
-              id: this.nextId(),
-              kind: "continue",
-              continueId: ev.id,
-              reason: String(ev.reason ?? "已达到本轮步数上限，是否继续执行？"),
-              step: Number(ev.step ?? 0),
-            },
-          ];
-        });
-        callbacks?.onNotify?.("DanCoder 需要你确认是否继续", String(ev.reason ?? "已达到单轮步数上限"), true);
-        break;
-      }
-      case "goal_progress": {
-        const nextGoal: ActiveGoalState = {
-          goalId: String(ev.goalId ?? ""),
-          goal: String(ev.goal ?? ""),
-          status: ev.status ?? "running",
-          iteration: Number(ev.iteration ?? 0),
-          maxIterations: Number(ev.maxIterations ?? 10),
-          costUsd: Number(ev.costUsd ?? 0),
-          budgetUsd: typeof ev.budgetUsd === "number" ? ev.budgetUsd : undefined,
-          verifyCommand: typeof ev.verifyCommand === "string" ? ev.verifyCommand : undefined,
-          lastSummary: typeof ev.lastSummary === "string" ? ev.lastSummary : undefined,
-        };
-        const isTerminal =
-          nextGoal.status === "completed" ||
-          nextGoal.status === "failed" ||
-          nextGoal.status === "stopped" ||
-          nextGoal.status === "paused";
-        this.setSnapshot({ activeGoal: isTerminal ? null : nextGoal });
-        break;
-      }
-      case "agent_status": {
-        const nextBusy = ev.state !== "idle";
-        if (this.prevBusy && !nextBusy) {
-          callbacks?.onNotify?.("DanCoder 任务已完成", "请返回工作台查看执行结果", true);
-        }
-        this.prevBusy = nextBusy;
-        this.setSnapshot({
-          agentStatus: { state: ev.state, step: ev.step ?? 0, sessionId: evSid || undefined },
-          turnStartedAt: nextBusy ? (this.snapshot.turnStartedAt > 0 ? this.snapshot.turnStartedAt : Date.now()) : 0,
-        });
-        if (ev.state === "idle") callbacks?.onRefreshState?.();
-        break;
-      }
-      case "status_update": {
-        const nextBusy = ev.state !== "idle";
-        const cur = this.getCursors(evSid);
-        if (ev.state === "thinking" && typeof ev.step === "number" && ev.step !== cur.lastThinkingStep) {
-          cur.lastThinkingStep = ev.step;
-          cur.activeStepStreamIds.clear();
-        }
-        const curState = this.snapshot.appState;
-        const matchesActiveSession = !evSid || !activeSid || evSid === activeSid;
-        this.setSnapshot({
-          agentStatus: { state: ev.state, step: ev.step, sessionId: evSid || undefined },
-          turnStartedAt: nextBusy ? (this.snapshot.turnStartedAt > 0 ? this.snapshot.turnStartedAt : Date.now()) : 0,
-          appState:
-            curState && matchesActiveSession
-              ? {
-                  ...curState,
-                  contextTokens: ev.contextTokens > 0 ? ev.contextTokens : curState.contextTokens,
-                  maxContextTokens: ev.maxContextTokens,
-                  usage: ev.usage,
-                  promptSuggestion: nextBusy ? null : curState.promptSuggestion,
-                }
-              : curState,
-        });
-        break;
-      }
-      case "prompt_suggestion": {
-        const curState = this.snapshot.appState;
-        const matchesActiveSession = !evSid || !activeSid || evSid === activeSid;
-        if (curState && matchesActiveSession) {
-          this.setSnapshot({
-            appState: {
-              ...curState,
-              promptSuggestion: typeof ev.suggestion === "string" ? ev.suggestion : null,
-            },
-          });
-        }
-        break;
-      }
-      case "notification": {
-        if (ev.notification) {
-          const notif = ev.notification as AppNotification;
-          this.setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)].slice(0, 50));
-        }
-        break;
-      }
-      case "system_notice": {
-        const rawMsg = String(ev.message ?? "");
-        const isErr = ev.level === "error";
-        if (rawMsg.startsWith("Injected & persisted") && rawMsg.includes("steer message")) {
-          // Steer messages sent via "引导" are already appended optimistically to the timeline;
-          // do not wipe unrelated queued follow-up messages waiting for turn_end.
-          break;
-        }
-        const msg = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps|已中断当前步骤)/i.test(rawMsg.trim())
-          ? "已停止"
-          : rawMsg;
-        if (isNoisyInternalNotice(msg, isErr)) {
-          break;
-        }
-        updateTarget((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.kind === "notice" && last.text === msg) return prev;
-          return [...prev, { id: this.nextId(), kind: "notice", text: msg, isError: isErr }];
-        });
-        break;
-      }
-      case "error": {
-        const errMsg = String(ev.message || "请求异常");
-        updateTarget((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.kind === "notice" && last.text === errMsg && last.isError) return prev;
-          return [...prev, { id: this.nextId(), kind: "notice", text: errMsg, isError: true }];
-        });
-        break;
-      }
-      case "turn_end": {
-        this.resetStreamCursors(evSid);
-        updateTarget((prev) => attachTurnVerification(sealRunningTimelineItems(prev, Date.now()), ev));
-        this.setSnapshot({ turnStartedAt: 0 });
-        callbacks?.onRefreshState?.();
-        break;
-      }
-    }
+          this.streamMetrics.lastDeltaAt = nowTs;
+          this.streamMetrics.chars += delta.length;
+          const elapsedS = Math.max(0.25, (nowTs - this.streamMetrics.startedAt) / 1000);
+          return Math.max(1, Math.round(this.streamMetrics.chars / 3.5 / elapsedS));
+        },
+      },
+      ev,
+      callbacks,
+    );
   }
 }
 

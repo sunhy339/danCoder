@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { interpretShellExitCode, resolveSafePath } from "./sandbox.js";
@@ -9,6 +8,7 @@ import type { FileStateTracker } from "./fileStateTracker.js";
 import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
 import { createReadSearchBuiltinTools, suggestSimilarFileInDir } from "./builtinReadSearchTools.js";
 import { locateEditMatches, preserveMatchedIndentation, restoreCurlyQuotes } from "./editFileMatcher.js";
+import { quickSyntaxCheck } from "./postEditSyntaxCheck.js";
 
 export interface BuiltinToolsOptions {
   /** Optional session-scoped file state & write-lock guard (read-before-edit, mtime/sha1 staleness, path locks). */
@@ -29,53 +29,6 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
   const fileStateTracker = options?.fileStateTracker;
   const readSearchTools = createReadSearchBuiltinTools(fileStateTracker);
   const consecutiveEditFailures = new Map<string, number>();
-
-function quickSyntaxCheck(absPath: string, content: string): string | null {
-  const ext = path.extname(absPath).toLowerCase();
-  if (ext === ".json") {
-    try {
-      JSON.parse(content);
-      return null;
-    } catch (err) {
-      return `JSON syntax error: ${(err as Error).message}`;
-    }
-  }
-  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
-    try {
-      execFileSync(process.execPath, ["--check", absPath], {
-        encoding: "utf8",
-        timeout: 3000,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-        windowsHide: true,
-      });
-      return null;
-    } catch (err: unknown) {
-      const e = err as { stderr?: string; message?: string };
-      const msg = (e.stderr || e.message || "syntax error").trim().split(/\r?\n/).slice(0, 5).join("\n");
-      return `JS syntax error:\n${msg}`;
-    }
-  }
-  if (ext === ".py") {
-    for (const pyBin of process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]) {
-      try {
-        execFileSync(pyBin, ["-m", "py_compile", absPath], {
-          encoding: "utf8",
-          timeout: 3000,
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-        });
-        return null;
-      } catch (err: unknown) {
-        const e = err as { code?: string; stderr?: string; message?: string };
-        if (e.code === "ENOENT") continue;
-        const msg = (e.stderr || e.message || "syntax error").trim().split(/\r?\n/).slice(0, 6).join("\n");
-        return `Python syntax error:\n${msg}`;
-      }
-    }
-  }
-  return null;
-}
 
   const writeFileTool: ToolDefinition<{ path: string; content: string }> = {
     name: "write_file",

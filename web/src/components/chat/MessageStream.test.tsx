@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { MessageStream } from "./MessageStream";
 import type { TimelineItem } from "../../types";
 
-function renderHistory(turns: number, busy: boolean, extra?: TimelineItem) {
+function renderHistory(turns: number, busy: boolean, extra?: TimelineItem, withCheckpoint = false) {
   const timeline: TimelineItem[] = [];
   for (let i = 0; i < turns; i++) {
     timeline.push({ kind: "user", id: `u${i}`, text: `question-${i}` },
@@ -14,6 +14,7 @@ function renderHistory(turns: number, busy: boolean, extra?: TimelineItem) {
   const noop = () => {};
   return renderToStaticMarkup(<MessageStream timeline={timeline} sessionId="test" wsName="test"
     busy={busy} elapsedSec={0} agentStatus={{ state: "running", step: 1 }} pendingApprovalCallIds={new Set()}
+    latestCheckpoint={withCheckpoint ? { id: "cp1", turnIndex: 1, promptPreview: "edit", files: { "a.ts": {} } } : undefined}
     onSend={noop} onRetry={noop} onEditUserMessage={noop} onQuickCommand={noop}
     onResolveApproval={noop} onResolveQuestion={noop} onResolvePlan={noop} />);
 }
@@ -54,6 +55,17 @@ it("collapses /compact notices (both new Chinese header and legacy Compacted ses
   const nextHtml = renderHistory(0, false, { kind: "notice", id: "cmp2", text: nextText });
   expect(nextHtml).toContain("上下文压缩完成：32,000 → 4,800 tokens（释放约 85% 窗口）");
   expect(nextHtml).not.toContain("Primary Request");
+});
+
+it("shows undo and continue recovery buttons alongside latest stopped notice when a checkpoint exists", () => {
+  const stoppedWithCp = renderHistory(1, false, { kind: "notice", id: "st1", text: "已停止" }, true);
+  expect(stoppedWithCp).toContain("已停止");
+  expect(stoppedWithCp).toContain("撤回本轮 (/undo)");
+  expect(stoppedWithCp).toContain("继续");
+
+  const stoppedNoCp = renderHistory(1, false, { kind: "notice", id: "st2", text: "已停止" }, false);
+  expect(stoppedNoCp).not.toContain("撤回本轮 (/undo)");
+  expect(stoppedNoCp).toContain("继续");
 });
 
 it.skipIf(!process.env.CHAT_BENCH)("measures chat first render", () => {

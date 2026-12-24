@@ -359,6 +359,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       timeline={timeline}
       timelineIndexById={timelineIndexById}
       busy={busy}
+      hasCheckpoint={Boolean(latestCheckpoint)}
       highlightedItemId={highlightedItemId}
       expandedCompactIds={expandedCompactIds}
       pendingApprovalCallIds={pendingApprovalCallIds}
