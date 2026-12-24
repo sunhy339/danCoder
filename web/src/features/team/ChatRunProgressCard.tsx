@@ -80,6 +80,10 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
   );
 
   const firstBlocker = blockers[0] ?? null;
+  const hasStoppedMembers =
+    team.members.length > 0 &&
+    !activeMember &&
+    team.members.some((m) => m.activity === "stopped" || m.status === "error");
   const allMembersStopped =
     team.members.length > 0 &&
     !activeMember &&
@@ -149,7 +153,7 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {allMembersStopped && counts.completed < counts.total && onResumeTeam && (
+            {hasStoppedMembers && counts.completed < counts.total && onResumeTeam && (
               <button
                 type="button"
                 disabled={actionBusy}

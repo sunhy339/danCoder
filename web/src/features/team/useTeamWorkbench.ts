@@ -417,18 +417,19 @@ export function useTeamWorkbench({
   );
 
   const resumeTeam = useCallback(async (): Promise<boolean> => {
-    if (!activeSnapshot) return false;
+    const targetSnap = activeSnapshot ?? liveSnapshot;
+    if (!targetSnap) return false;
     setActionBusy(true);
     try {
       const res = await fetch(
-        `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/resume`,
+        `/api/teams/${encodeURIComponent(targetSnap.team.name)}/resume`,
         { method: "POST" },
       );
       const data = (await res.json().catch(() => ({}))) as {
         snapshot?: TeamWorkbenchSnapshot;
       };
       if (data.snapshot) {
-        setActiveSnapshot(data.snapshot);
+        if (activeSnapshot) setActiveSnapshot(data.snapshot);
         setLiveSnapshot(data.snapshot);
         void fetchTimeline(data.snapshot.team.name);
       }
@@ -439,7 +440,7 @@ export function useTeamWorkbench({
     } finally {
       setActionBusy(false);
     }
-  }, [activeSnapshot, fetchTimeline]);
+  }, [activeSnapshot, liveSnapshot, fetchTimeline]);
 
   const updateMemberModel = useCallback(
     async (agentId: string, model: string): Promise<boolean> => {
