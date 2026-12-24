@@ -3,12 +3,5 @@
   "src/desktop/mobileH5Template.ts": 1549,
   "src/extensions/persistentLsp.ts": 1448,
   "src/extensions/repoMap.ts": 1255,
-  "src/eval/evalRunner.ts": 1249,
-  "src/desktop/skillMarketplace.ts": 786,
-  "src/extensions/adversarialReview.ts": 763,
-  "src/tools/hookEngine.ts": 697,
-  "src/eval/harnessRegressionSuite.ts": 688,
-  "src/extensions/selfEvolver.ts": 672,
-  "src/extensions/pluginLoader.ts": 663,
-  "src/extensions/planTracker.ts": 633
+  "src/eval/evalRunner.ts": 1249
 }
