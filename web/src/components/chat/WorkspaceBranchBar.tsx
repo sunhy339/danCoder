@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { isPlainEnter } from "../../lib/keyboard";
 import {
   ChevronDown,
@@ -53,7 +54,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
   rightSlot,
 }) => {
   const [open, setOpen] = useState(false);
-  const [openUpward, setOpenUpward] = useState(!isEmptyTimeline);
+  const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
   const [panel, setPanel] = useState<"main" | "dir" | "branch">("main");
   const [showWorktreeCreator, setShowWorktreeCreator] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -66,22 +67,50 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
   const [mergingWorktree, setMergingWorktree] = useState(false);
   const [initingGit, setInitingGit] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const computePopoverStyle = (): React.CSSProperties => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return { left: 16, bottom: 72 };
+    const width = 340;
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const preferUp = !isEmptyTimeline || (spaceBelow < 380 && spaceAbove >= spaceBelow);
+    if (preferUp) {
+      return {
+        left,
+        bottom: Math.max(12, window.innerHeight - rect.top + 6),
+        maxHeight: Math.max(200, Math.min(480, spaceAbove - 8)),
+      };
+    }
+    return {
+      left,
+      top: Math.max(12, rect.bottom + 6),
+      maxHeight: Math.max(200, Math.min(480, spaceBelow - 8)),
+    };
+  };
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
+    const onResize = () => setPopoverStyle(computePopoverStyle());
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
     };
-  }, [open]);
+  }, [open, isEmptyTimeline]);
 
   const loadGitData = async () => {
     try {
@@ -101,10 +130,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
       setOpen(false);
       return;
     }
-    const rect = rootRef.current?.getBoundingClientRect();
-    const spaceBelow = rect ? window.innerHeight - rect.bottom : 0;
-    const spaceAbove = rect ? rect.top : 0;
-    setOpenUpward(!isEmptyTimeline || (spaceBelow < 410 && spaceAbove > spaceBelow));
+    setPopoverStyle(computePopoverStyle());
     setPanel(initialPanel);
     setShowWorktreeCreator(false);
     setOpen(true);
@@ -292,12 +318,13 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
           </button>
         )}
 
-        {open && (
-          <div
-            className={`dc-pop absolute left-0 z-50 w-[340px] max-h-[min(460px,calc(100vh-120px))] overflow-y-auto rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-3 shadow-[var(--dc-shadow-popover)] ${
-              openUpward ? "bottom-full mb-1.5" : "top-full mt-1.5"
-            }`}
-          >
+        {open &&
+          createPortal(
+            <div
+              ref={popoverRef}
+              style={popoverStyle}
+              className="dc-pop fixed z-[95] w-[340px] overflow-y-auto rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-3 shadow-[var(--dc-shadow-popover)]"
+            >
             {panel === "main" && (
               <div>
                 <div className="px-1.5 pb-2 text-[11.5px] font-medium text-[var(--dc-muted)]">运行位置</div>
@@ -527,8 +554,9 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                 onCreateBranch={() => void createBranch()}
               />
             )}
-          </div>
-        )}
+          </div>,
+            document.body,
+          )}
       </div>
       {rightSlot}
     </div>
