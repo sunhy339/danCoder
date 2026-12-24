@@ -56,6 +56,8 @@ export function formatSubagentStep(step?: string): string {
     .replace(/^edit_file:\s*(?:Edited\s+)?/i, "编辑 ")
     .replace(/^read_file:\s*/i, "读取 ")
     .replace(/^run_shell:\s*(?:STDOUT:\s*|STDERR:\s*)?/i, "执行命令 ")
+    .replace(/\s+successfully\b.*$/i, "")
+    .replace(/\s*\(\d+\s+(?:lines?|bytes?|chars?|edits?)\b[^)]*\)?\.?$/i, "")
     .replace(/<skill\s+name="([^"]+)"[^>]*>/gi, "$1")
     .replace(/<\/?[a-z_][a-z0-9_-]*(?:\s+[^>]*)?>/gi, "")
     .replace(/\s+/g, " ")

@@ -23,9 +23,10 @@ export function fmtDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const sec = ms / 1000;
-  if (sec < 60) return `${sec >= 10 ? Math.round(sec) : sec.toFixed(1)}s`;
-  const mins = Math.floor(sec / 60);
-  const remSec = Math.round(sec % 60);
+  if (sec < 59.95) return `${sec >= 10 ? Math.round(sec) : sec.toFixed(1)}s`;
+  const totalSec = Math.round(sec);
+  const mins = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
   return remSec > 0 ? `${mins}m${remSec}s` : `${mins}m`;
 }
 
@@ -53,12 +54,6 @@ export function countOutputLines(output?: string): number {
   let lines = text ? 1 : 0;
   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) lines++;
   return lines;
-}
-
-function shortSubagentTag(id: string): string | undefined {
-  const clean = id.trim();
-  if (!clean) return undefined;
-  return `#${clean.replace(/^sub_/i, "").slice(0, 8)}`;
 }
 
 export function parseShellOutput(
@@ -311,27 +306,31 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     };
   }
   if (lowerName === "check_subagent") {
-    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
+    const id = (typeof args.agent_id === "string" && args.agent_id.trim()) || "";
+    const verb = args.wait ? "等待子代理" : "查看子代理";
     return {
       category: "subagent",
-      label: args.wait ? "等待子代理完成" : "查看子代理进度",
-      metaRight: shortSubagentTag(id),
+      verb: id ? verb : undefined,
+      target: id || undefined,
+      label: id ? `${verb} · ${id}` : args.wait ? "等待子代理完成" : "查看子代理进度",
     };
   }
   if (lowerName === "send_subagent_message") {
-    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
+    const id = (typeof args.agent_id === "string" && args.agent_id.trim()) || "";
     return {
       category: "subagent",
-      label: "向子代理发送追问",
-      metaRight: shortSubagentTag(id),
+      verb: id ? "追问子代理" : undefined,
+      target: id || undefined,
+      label: id ? `追问子代理 · ${id}` : "向子代理发送追问",
     };
   }
   if (lowerName === "stop_subagent") {
-    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
+    const id = (typeof args.agent_id === "string" && args.agent_id.trim()) || "";
     return {
       category: "subagent",
-      label: "终止子代理",
-      metaRight: shortSubagentTag(id),
+      verb: id ? "终止子代理" : undefined,
+      target: id || undefined,
+      label: id ? `终止子代理 · ${id}` : "终止子代理",
     };
   }
   if (lowerName === "list_sessions") {

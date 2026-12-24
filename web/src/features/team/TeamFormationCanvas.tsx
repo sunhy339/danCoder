@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Plus, UserPlus } from "lucide-react";
+import { formatSubagentStep } from "../../lib/activityModel";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { AgentTeamAvatar } from "./AgentTeamPill";
 import { TeamCanvasEdgesOverlay } from "./TeamCanvasEdgesOverlay";
@@ -226,7 +227,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                       data-team-member={m.agentId}
                       type="button"
                       onClick={() => onSelectMember(m.agentId)}
-                      className={`group flex w-44 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all cursor-pointer ${
+                      className={`group flex w-48 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all cursor-pointer ${
                         selected
                           ? "border-sky-300 bg-sky-50/30 shadow-xs ring-2 ring-sky-100"
                           : "border-transparent bg-transparent hover:border-zinc-200 hover:bg-zinc-50/70"
@@ -238,7 +239,10 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                           {m.name}
                         </span>
                         {m.model && (
-                          <span className="max-w-[56px] truncate rounded bg-zinc-100 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
+                          <span
+                            title={m.model}
+                            className="max-w-[104px] truncate rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500"
+                          >
                             {m.model}
                           </span>
                         )}
@@ -257,7 +261,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                           className="mt-1 max-w-full truncate rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-blue-700"
                           title={m.lastStep}
                         >
-                          {m.lastStep}
+                          {formatSubagentStep(m.lastStep)}
                         </div>
                       )}
                       <div className={`mt-2 h-1 w-full rounded-full ${barColor} opacity-90`} />

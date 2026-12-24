@@ -7,12 +7,13 @@ import {
   Clock,
   ExternalLink,
   ListChecks,
+  Play,
   ShieldAlert,
   Users,
 } from "lucide-react";
 import type { TeamWorkbenchSnapshot } from "./types";
 import { AgentTeamAvatar } from "./AgentTeamPill";
-import { formatSubagentStep } from "../../lib/activityModel";
+import { formatSubagentRoleLabel, formatSubagentStep } from "../../lib/activityModel";
 import {
   deriveTaskBlockerInfo,
   deriveTeamStage,
@@ -24,7 +25,9 @@ import {
 export interface ChatRunProgressCardProps {
   snapshot: TeamWorkbenchSnapshot;
   pendingApprovalCount?: number;
+  actionBusy?: boolean;
   onOpenReport: () => void;
+  onResumeTeam?: () => void;
   onJumpToAgent?: (agentId: string) => void;
   onOpenPendingCenter?: () => void;
 }
@@ -34,7 +37,9 @@ type InlineTab = "team" | "tasks" | "timeline";
 export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
   snapshot,
   pendingApprovalCount = 0,
+  actionBusy = false,
   onOpenReport,
+  onResumeTeam,
   onJumpToAgent,
   onOpenPendingCenter,
 }) => {
@@ -143,14 +148,27 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenReport}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 cursor-pointer"
-          >
-            <span>打开工作台</span>
-            <ExternalLink className="h-3 w-3" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {allMembersStopped && counts.completed < counts.total && onResumeTeam && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={onResumeTeam}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+              >
+                <Play className="h-3 w-3" />
+                <span>{actionBusy ? "恢复中..." : "继续恢复"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 cursor-pointer"
+            >
+              <span>打开工作台</span>
+              <ExternalLink className="h-3 w-3" />
+            </button>
+          </div>
         </div>
 
         {/* Second line: current action + highest-priority user action */}
@@ -233,7 +251,7 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
                       <div className="min-w-0">
                         <div className="truncate text-[12px] font-semibold text-zinc-900">{m.name}</div>
                         <div className="truncate text-[10.5px] text-zinc-500">
-                          {formatSubagentStep(m.lastStep) || m.role || "待命中"}
+                          {formatSubagentStep(m.lastStep) || formatSubagentRoleLabel(m.role) || "待命中"}
                         </div>
                       </div>
                     </div>

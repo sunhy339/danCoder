@@ -485,24 +485,54 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
     );
     const summaries = controller.subagentRunner.listSummaries();
     const resumedIds: string[] = [];
+    const resumedSet = new Set<string>();
 
     for (const task of readyTasks) {
       const target =
-        summaries.find((s) => s.id === task.owner) ??
-        summaries.find((s) => s.status !== "running");
-      if (!target) continue;
+        summaries.find((s) => s.id.toLowerCase() === (task.owner ?? "").toLowerCase()) ??
+        summaries.find((s) => s.status !== "running" && !resumedSet.has(s.id));
+      if (!target || resumedSet.has(target.id)) continue;
+      resumedSet.add(target.id);
       const notice =
         `[Team runtime notice] 用户已恢复团队运行。请继续完成未完成任务 ${task.id}「${task.title}」，不要重复已完成工作，完成后更新 team_task_board 为 done 并通过 team_post_message 汇报给 coordinator。`;
-      controller.subagentRunner.teamHub.postMessage({
-        from: "coordinator",
-        to: target.id,
-        topic: "runtime-resume",
-        body: notice,
-      });
+      controller.subagentRunner.teamHub.postMessage(
+        {
+          from: "coordinator",
+          to: target.id,
+          topic: "runtime-resume",
+          body: notice,
+        },
+        { noAutoWake: true },
+      );
       const resFollow = await controller.subagentRunner.sendFollowUp(target.id, notice, {
         background: true,
       });
       if (resFollow.ok) resumedIds.push(target.id);
+    }
+
+    // Fallback: when subagents were spawned directly via delegate_subagent without explicit
+    // team_task_board items (#M1/#M2/#M3 synthesized view), resume aborted/errored teammates directly.
+    if (readyTasks.length === 0) {
+      const stoppedSummaries = summaries.filter((s) => s.status === "aborted" || s.status === "error");
+      for (const target of stoppedSummaries) {
+        if (resumedSet.has(target.id)) continue;
+        resumedSet.add(target.id);
+        const notice =
+          `[Team runtime notice] 用户已恢复你之前中断的子代理任务，请继续完成尚未结束的工作并产出完整交付报告（不要重复已完成部分）。`;
+        controller.subagentRunner.teamHub.postMessage(
+          {
+            from: "coordinator",
+            to: target.id,
+            topic: "runtime-resume",
+            body: notice,
+          },
+          { noAutoWake: true },
+        );
+        const resFollow = await controller.subagentRunner.sendFollowUp(target.id, notice, {
+          background: true,
+        });
+        if (resFollow.ok) resumedIds.push(target.id);
+      }
     }
 
     const snapshot = service.buildLiveSnapshot(liveCtx);

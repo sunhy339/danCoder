@@ -174,6 +174,9 @@ export function getTaskStatusMeta(task: TeamWorkbenchTask): { text: string; cls:
   if (task.status === "blocked" || task.blockedBy.length > 0) {
     return { text: "阻塞", cls: "border-amber-200 bg-amber-50 text-amber-700" };
   }
+  if (task.owner?.trim()) {
+    return { text: "待继续", cls: "border-zinc-200 bg-zinc-50 text-zinc-600" };
+  }
   return { text: "待领", cls: "border-zinc-200 bg-zinc-50 text-zinc-600" };
 }
 

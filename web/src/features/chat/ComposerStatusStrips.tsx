@@ -133,7 +133,9 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         <ChatRunProgressCard
           snapshot={team.liveSnapshot}
           pendingApprovalCount={pendingApprovals.length}
+          actionBusy={team.actionBusy}
           onOpenReport={() => team.openWorkbench(team.liveSnapshot!.team.name)}
+          onResumeTeam={() => void team.resumeTeam()}
           onJumpToAgent={(agentId) => team.openWorkbenchAtAgent(team.liveSnapshot!.team.name, agentId)}
           onOpenPendingCenter={() => setPendingDrawerOpen(true)}
         />
@@ -241,10 +243,10 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
       </div>
     )}
 
-    {/* Docked Active Background Tasks & Subagents Strip */}
+    {/* Docked Active Background Tasks & Subagents Strip (hide duplicate subagents strip when Team Progress Card is already docked) */}
     <BackgroundTasksStrip
       backgroundTasks={state.backgroundTasks}
-      subagents={state.subagents}
+      subagents={team.liveSnapshot ? [] : state.subagents}
       onRefreshState={onRefreshState}
     />
 

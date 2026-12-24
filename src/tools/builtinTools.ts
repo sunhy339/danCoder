@@ -16,8 +16,8 @@ export interface BuiltinToolsOptions {
 }
 
 function buildSimpleDiff(filePath: string, oldStr: string, newStr: string): string {
-  const oldLines = oldStr.split(/\r?\n/).map((l) => `- ${l}`);
-  const newLines = newStr.split(/\r?\n/).map((l) => `+ ${l}`);
+  const oldLines = oldStr ? oldStr.split(/\r?\n/).map((l) => `- ${l}`) : [];
+  const newLines = newStr ? newStr.split(/\r?\n/).map((l) => `+ ${l}`) : [];
   return [`--- ${filePath}`, `+++ ${filePath}`, ...oldLines, ...newLines].join("\n");
 }
 

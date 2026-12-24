@@ -6,6 +6,7 @@ import {
   computeToolErrorSeverity,
   describeTool,
   extractTurnChangedFiles,
+  fmtDuration,
   formatCompactTokens,
   formatSubagentDisplayName,
   formatSubagentPermissionLabel,
@@ -320,5 +321,16 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     );
     expect(legacyEmpty?.isEmptyOutput).toBe(true);
     expect(legacyEmpty?.body).toBe("");
+
+    // Duration rounding never produces 7m60s; check_subagent uses clean wait verb/target & group header; step strips English suffix
+    expect(fmtDuration(479_800)).toBe("8m");
+    expect(fmtDuration(59_960)).toBe("1m");
+    expect(formatSubagentStep("edit_file: Edited src/bill_analyzer/analyzer.py successfully (1 edit, now 185 lines).")).toBe(
+      "编辑 src/bill_analyzer/analyzer.py",
+    );
+    const wait1 = makeTool({ id: "w1", callId: "cw1", toolName: "check_subagent", args: { agent_id: "core", wait: true } });
+    const wait2 = makeTool({ id: "w2", callId: "cw2", toolName: "check_subagent", args: { agent_id: "tests-docs", wait: true } });
+    expect(describeTool(wait2)).toMatchObject({ verb: "等待子代理", target: "tests-docs", label: "等待子代理 · tests-docs" });
+    expect(buildGroupSummary([wait1, wait2]).title).toBe("等待 2 个子代理");
   });
 });
