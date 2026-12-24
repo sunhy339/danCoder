@@ -287,6 +287,7 @@ export class AgentController {
       skillLoader: this.skillLoader,
       isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml, info) => {
+        if (this.turnState.disposed) return;
         this.turnState.steerQueue.push({
           text: notificationXml,
           sessionId: info.parentSessionId || this.session.sessionId,
@@ -380,6 +381,7 @@ export class AgentController {
   start(): Promise<void> { return startControllerRuntime(this.adapters.setupHost, () => this.mergeMcpServerConfigs()); }
 
   dispose(): void {
+    this.turnState.disposed = true;
     if (this.turnState.bgWakeupTimer) { clearTimeout(this.turnState.bgWakeupTimer); this.turnState.bgWakeupTimer = null; }
     for (const ac of this.turnState.titleGenAbortBySession.values()) ac.abort();
     this.turnState.titleGenAbortBySession.clear();

@@ -22,10 +22,8 @@ export function buildTeammatePromptAddendum(
   return [
     `\n# Agent Teammate Communication`,
     `Your teammate identity is "${agentId}". Active peers: ${peerList}.`,
-    `- Use \`team_post_message(to="<teammate-name>", body="...")\` to collaborate directly peer-to-peer with specific teammates (e.g. handoff to verifier, ask backend/frontend, report fixes).`,
-    `- Use \`team_post_message(to="coordinator", body="...")\` to report completion or blockers to the team lead.`,
-    `- Use \`team_post_message(to="all", body="...")\` sparingly for team-wide broadcasts.`,
-    `Plain text output alone is NOT visible to teammates — always use \`team_post_message\` when coordinating.`,
+    `- Execution-first rule: implement your assigned scope independently from the contract in your task brief—do NOT chat back-and-forth with peers or poll \`team_read_messages\`.`,
+    `- Your final reply is automatically reported to the coordinator; only call \`team_post_message\` when you have a genuine blocking dependency or explicit peer handoff (at most 1 concise message).`,
   ].join("\n");
 }
 

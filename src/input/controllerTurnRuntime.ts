@@ -37,6 +37,7 @@ export interface SteerQueueEntry {
 }
 
 export interface ControllerTurnRuntimeState {
+  disposed?: boolean;
   running: boolean;
   activeTurnSessionId: string | null;
   activeAbort: AbortController | null;
@@ -96,11 +97,11 @@ export function drainMatchingControllerSteers(
 
 export function scheduleControllerBackgroundWakeup(host: ControllerTurnRuntimeHost): void {
   const { state } = host;
-  if (state.running || host.getSubagentRunner().hasRunningSubagents()) return;
+  if (state.disposed || state.running || host.getSubagentRunner().hasRunningSubagents()) return;
   if (state.bgWakeupTimer) clearTimeout(state.bgWakeupTimer);
   state.bgWakeupTimer = setTimeout(() => {
     state.bgWakeupTimer = null;
-    if (state.running || host.getSubagentRunner().hasRunningSubagents()) return;
+    if (state.disposed || state.running || host.getSubagentRunner().hasRunningSubagents()) return;
     const currentSessionId = host.getSession().sessionId;
     const notifications: string[] = [];
     const remaining: SteerQueueEntry[] = [];

@@ -142,7 +142,8 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           );
           const readOnly = roleRequiresShellVerify ? false : (args.read_only ?? matchedRole?.readOnly ?? true);
           const maxStepsCap = Math.max(20, Math.min(deps.config.subagentMaxSteps ?? 80, 200));
-          const maxSteps = Math.min(args.max_steps ?? (readOnly ? 20 : 35), maxStepsCap);
+          const defaultSteps = readOnly ? 20 : args.use_worktree ? 16 : 28;
+          const maxSteps = Math.min(args.max_steps ?? defaultSteps, maxStepsCap);
           const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
           let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
           if (rawSlug && agents.has(agentId)) {
@@ -324,7 +325,9 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                   })
                 : [];
             },
-            readOnly ? undefined : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
+            readOnly || worktreePath
+              ? undefined
+              : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
             undefined,
             undefined,
             undefined,
@@ -401,7 +404,9 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                   : { contractBlock: "", waitedIds: [], timedOutIds: [] };
               const forkedBlock = args.fork_context ? buildForkedContextSummary(deps.getParentMessages?.()) : "";
               const teamBlock = isTeamMode ? buildTeammatePromptAddendum(agentId, host.listSummaries()).trim() : "";
-              const wtHint = worktreePath ? `[Isolated Git Worktree: ${worktreePath} (branch: ${branchName})]` : "";
+              const wtHint = worktreePath
+                ? `[Isolated Git Worktree: ${worktreePath} (branch: ${branchName}). Sibling modules/tests live in other worktrees—do NOT cherry-pick sibling branches or run full-repo test suites expecting missing sibling files; verify only your own files with syntax/compile checks (e.g. py_compile / node --check) and finish concisely once your slice is written.]`
+                : "";
               const effectiveTask = [
                 upstreamContracts.contractBlock,
                 args.task,
@@ -564,12 +569,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                   }
                 }
               }
-              void deps.hookEngine.runSimpleEvent("SubagentStop", {
-                agent_id: agentId,
-                role: args.role,
-                status: record.status,
-                tokens: record.tokens,
-              });
+              void deps.hookEngine.runSimpleEvent("SubagentStop", { agent_id: agentId, role: args.role, status: record.status, tokens: record.tokens });
             }
           };
 
@@ -577,9 +577,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           record.activePromise = promise;
 
           if (args.background) {
-            return {
-              output: `Spawned background subagent #${agentId} (${args.role}, model: ${childConfig.model}${branchName ? `, worktree branch: ${branchName}` : ""}). It runs asynchronously and will auto-wake you via <task-notification> when finished — end your turn now (or do unrelated work) instead of immediately blocking on check_subagent(wait=true).`,
-            };
+            return { output: `Spawned background subagent #${agentId} (${args.role}, model: ${childConfig.model}${branchName ? `, worktree branch: ${branchName}` : ""}). It runs asynchronously and will auto-wake you via <task-notification> when finished — end your turn now (or do unrelated work) instead of immediately blocking on check_subagent(wait=true).` };
           }
           const report = await promise;
           return { output: report, isError: record.status === "error" || record.status === "aborted" };
@@ -588,10 +586,5 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
       ),
   };
 
-  return [
-    delegateTool,
-    ...buildCheckAndSendSubagentTools(host),
-    createSubagentWorktreeTool(host.runner),
-    ...teamHub.createTools("coordinator"),
-  ];
+  return [delegateTool, ...buildCheckAndSendSubagentTools(host), createSubagentWorktreeTool(host.runner), ...teamHub.createTools("coordinator")];
 }
