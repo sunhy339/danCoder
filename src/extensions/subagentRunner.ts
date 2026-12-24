@@ -343,9 +343,16 @@ export class SubagentRunner {
 
   abortAll(): void {
     this.queue.cancelAll();
+    const dirtyDirs = new Set<string>();
     for (const rec of this.agents.values()) {
-      if (rec.status === "running") rec.abortController.abort();
+      if (rec.status === "running") {
+        rec.status = "aborted";
+        rec.finishedAt = Date.now();
+        rec.abortController.abort();
+        dirtyDirs.add(rec.parentSessionDir || this.deps.getParentSessionDir());
+      }
     }
+    for (const dir of dirtyDirs) this.persistIndex(dir);
     this.cleanupSafeWorktrees();
   }
 

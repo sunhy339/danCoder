@@ -3,6 +3,7 @@ import { TeamCollaborationHub } from "../teamCollaboration.js";
 import { TeamAutonomousCoordinator } from "../teamAutonomousCoordinator.js";
 import { resolveSubagentModelSpec, formatAvailableModelCatalog } from "../subagentLifecycle.js";
 import { isBrowserVerificationTool } from "../../core/verificationGates.js";
+import { computeBatchSignature, isDoomLoop } from "../../core/reactLoopHelpers.js";
 import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
 
 describe("TeamCollaborationHub", () => {
@@ -144,5 +145,36 @@ describe("TeamCollaborationHub", () => {
         { action: "fill", selector: "#q", value: "" },
       ],
     });
+  });
+
+  it("stops repetitive empty team_read_messages polling and detects non-error no-op polling doom loops", async () => {
+    const hub = new TeamCollaborationHub();
+    const readTool = hub.createTools("tests-docs").find((t) => t.name === "team_read_messages")!;
+    const ctx = {} as never;
+
+    const r1 = await readTool.execute({ unread_only: true }, ctx);
+    expect(r1.isError).toBeFalsy();
+    expect(r1.output).toBe("(no matching team messages)");
+
+    const r2 = await readTool.execute({ unread_only: true }, ctx);
+    expect(r2.isError).toBeFalsy();
+    expect(r2.output).toContain("STOP polling team_read_messages");
+
+    const r3 = await readTool.execute({ unread_only: true }, ctx);
+    expect(r3.isError).toBe(true);
+    expect(r3.output).toContain("STOP polling");
+
+    // Non-error identical polling calls across 3 consecutive steps trigger isDoomLoop
+    const call = [{ id: "c1", name: "team_read_messages", arguments: { unread_only: true } }];
+    const batch = {
+      turnId: "t1",
+      step: 1,
+      results: [{ callId: "c1", toolName: "team_read_messages", content: "(no matching team messages)", isError: false, durationMs: 1 }],
+    };
+    const sig1 = computeBatchSignature(call, batch);
+    const sig2 = computeBatchSignature(call, batch);
+    const sig3 = computeBatchSignature(call, batch);
+    expect(sig1.startsWith("noop_")).toBe(true);
+    expect(isDoomLoop([sig1, sig2, sig3])).toBe(true);
   });
 });

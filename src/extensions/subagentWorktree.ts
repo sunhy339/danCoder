@@ -37,7 +37,7 @@ export function runGitSync(args: string[], cwd: string): { ok: boolean; out: str
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-    return { ok: true, out: out.trim() };
+    return { ok: true, out: args[0] === "status" ? out.replace(/[\r\n]+$/, "") : out.trim() };
   } catch (err) {
     const stderr = (err as { stderr?: string }).stderr ?? (err as Error).message;
     return { ok: false, out: String(stderr).trim() };

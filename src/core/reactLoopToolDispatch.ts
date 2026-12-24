@@ -344,6 +344,7 @@ export async function dispatchAndRecordToolBatch(params: {
     state.recentErrorTools.slice(-4).every((k) => k === state.recentErrorTools[state.recentErrorTools.length - 1]);
 
   if (isDoomLoop(state.recentCallSignatures) || oscillatingFail) {
+    const isNoOpPollLoop = state.recentCallSignatures[state.recentCallSignatures.length - 1]?.startsWith("noop_");
     if (!state.doomLoopWarned) {
       state.doomLoopWarned = true;
       state.transitions.push("doom_loop_reflect");
@@ -351,19 +352,25 @@ export async function dispatchAndRecordToolBatch(params: {
         role: "user",
         content: oscillatingFail
           ? "<system-reminder>The same tool has failed 4 consecutive steps with slightly varying arguments. Stop guessing, re-read the relevant files or command error output carefully, and switch strategy or ask the user for clarification.</system-reminder>"
-          : "<system-reminder>You have repeated the exact same failing tool call multiple times. Stop repeating it, diagnose the root cause, and try a different approach or ask the user for help.</system-reminder>",
+          : isNoOpPollLoop
+            ? "<system-reminder>You have repeated the exact same read/polling tool call 3 consecutive steps with identical unchanged output. STOP polling or re-reading immediately and proceed with concrete edits, verification, or your final report.</system-reminder>"
+            : "<system-reminder>You have repeated the exact same failing tool call multiple times. Stop repeating it, diagnose the root cause, and try a different approach or ask the user for help.</system-reminder>",
       });
       eventBus.emit({
         type: "system_notice",
         level: "warn",
         message: oscillatingFail
           ? "检测到工具连续震荡报错，已注入反思提示强制切换策略。"
-          : "检测到重复失败调用（死循环风险），已注入反思提示。",
+          : isNoOpPollLoop
+            ? "检测到重复无变更轮询空转，已注入反思提示强制推进任务。"
+            : "检测到重复失败调用（死循环风险），已注入反思提示。",
       });
       state.recentErrorTools.length = 0;
     } else {
       const decision = await eventBus.requestContinue(
-        "再次检测到重复失败的工具调用（可能陷入死循环），是否仍要继续？",
+        isNoOpPollLoop
+          ? "再次检测到重复空转轮询（可能陷入死循环），是否仍要继续？"
+          : "再次检测到重复失败的工具调用（可能陷入死循环），是否仍要继续？",
         step,
         abortSignal,
       );

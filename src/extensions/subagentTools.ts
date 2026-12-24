@@ -189,6 +189,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           const isBackground = Boolean(args.background);
           const ac = new AbortController();
 
+          let lastPersistMs = 0;
           childBus.subscribe((ev) => {
             const liveRec = agents.get(agentId);
             if (ev.type === "tool_start") {
@@ -206,6 +207,10 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               if (liveRec) {
                 liveRec.tokens = Math.max(liveRec.tokens, ev.cumulative.totalTokens);
                 liveRec.lastTraceAt = Date.now();
+                if (liveRec.lastTraceAt - lastPersistMs >= 3000) {
+                  lastPersistMs = liveRec.lastTraceAt;
+                  host.persistIndex(birthParentSessionDir);
+                }
               }
             } else if (ev.type === "ask_continue") {
               ev.resolve({ continueRunning: false });
@@ -303,7 +308,12 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             childProvider,
             childPipeline,
             childBus,
-            () => [],
+            () =>
+              isTeamMode
+                ? teamHub
+                    .readInbox(agentId, { unreadOnly: true, markAsRead: true })
+                    .map((m) => `[Peer message from ${m.from}${m.topic ? ` (${m.topic})` : ""}]:\n${m.body}`)
+                : [],
             () => 0,
             () => {
               const live = agents.get(agentId);
@@ -568,7 +578,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
 
           if (args.background) {
             return {
-              output: `Spawned background subagent #${agentId} (${args.role}, model: ${childConfig.model}${branchName ? `, worktree branch: ${branchName}` : ""}). Use check_subagent("${agentId}") or send_subagent_message("${agentId}", ...) to inspect or follow up.`,
+              output: `Spawned background subagent #${agentId} (${args.role}, model: ${childConfig.model}${branchName ? `, worktree branch: ${branchName}` : ""}). It runs asynchronously and will auto-wake you via <task-notification> when finished — end your turn now (or do unrelated work) instead of immediately blocking on check_subagent(wait=true).`,
             };
           }
           const report = await promise;

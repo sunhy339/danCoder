@@ -162,11 +162,43 @@ export function persistSyntheticAbortedResults(session: SessionStore, calls: Too
   })));
 }
 
+const NOOP_POLL_TRACKED_TOOLS = new Set([
+  "team_read_messages",
+  "team_task_board",
+  "check_subagent",
+  "read_file",
+  "glob",
+  "grep",
+  "list_dir",
+  "read_task_output",
+]);
+
 export function computeBatchSignature(calls: ToolCall[], results: ToolResultBatch): string {
   const anyErr = results.results.some((r) => r.isError);
-  if (!anyErr) return `ok_${Date.now()}`;
-  const raw = calls.map((c) => `${c.name}:${JSON.stringify(c.arguments)}`).join("|");
-  return "err_" + crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12);
+  if (anyErr) {
+    const raw = calls.map((c) => `${c.name}:${JSON.stringify(c.arguments)}`).join("|");
+    return "err_" + crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12);
+  }
+  const allPollRead =
+    calls.length > 0 &&
+    calls.every((c) => {
+      const canon = resolveCanonicalToolName(c.name);
+      if (canon === "team_task_board") {
+        const act = (c.arguments as Record<string, unknown> | undefined)?.action;
+        return act === "list";
+      }
+      return NOOP_POLL_TRACKED_TOOLS.has(canon);
+    });
+  if (allPollRead) {
+    const raw = calls
+      .map((c) => {
+        const r = results.results.find((x) => x.callId === c.id);
+        return `${resolveCanonicalToolName(c.name)}:${stableJsonStringify(c.arguments ?? {})}=>${(r?.content ?? "").trim().slice(0, 240)}`;
+      })
+      .join("|");
+    return "noop_" + crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12);
+  }
+  return `ok_${Date.now()}`;
 }
 
 export function computeFailedToolKey(_calls: ToolCall[], results: ToolResultBatch): string | null {
@@ -179,7 +211,7 @@ export function computeFailedToolKey(_calls: ToolCall[], results: ToolResultBatc
 export function isDoomLoop(sigs: string[]): boolean {
   if (sigs.length < 3) return false;
   const last = sigs[sigs.length - 1];
-  if (!last.startsWith("err_")) return false;
+  if (!last.startsWith("err_") && !last.startsWith("noop_")) return false;
   return sigs[sigs.length - 2] === last && sigs[sigs.length - 3] === last;
 }
 

@@ -491,32 +491,25 @@ export class TeamCollaborationHub {
       },
     };
 
+    let emptyReads = 0;
     const readTool: ToolDefinition<{ unread_only?: boolean }> = {
       name: "team_read_messages",
-      description: "Read messages addressed to you or broadcast to 'all' from teammates and the coordinator.",
+      description: "Read messages addressed to you or broadcast to 'all'. Do NOT poll repeatedly when empty—new peer messages are delivered automatically between steps.",
       readOnly: true,
       riskLevel: "safe",
-      schema: z.object({
-        unread_only: z.boolean().optional(),
-      }),
-      jsonSchema: {
-        type: "object",
-        properties: {
-          unread_only: { type: "boolean", description: "If true, return only unread messages" },
-        },
-      },
+      schema: z.object({ unread_only: z.boolean().optional() }),
+      jsonSchema: { type: "object", properties: { unread_only: { type: "boolean", description: "If true, return only unread messages" } } },
       execute: async (args) => {
         const msgs = this.readInbox(agentId, { unreadOnly: args.unread_only ?? true, markAsRead: true });
         if (msgs.length === 0) {
-          return { output: "(no matching team messages)" };
+          emptyReads += 1;
+          return emptyReads >= 2
+            ? { output: "(no matching team messages) — STOP polling team_read_messages. New peer messages are delivered automatically between steps; proceed immediately with your assigned task.", isError: emptyReads >= 3 }
+            : { output: "(no matching team messages)" };
         }
+        emptyReads = 0;
         return {
-          output: msgs
-            .map(
-              (m) =>
-                `<teammate-message teammate_id="${m.from}" from=${m.from} protocol="${m.protocolType ?? "direct"}"${m.topic ? ` topic="${m.topic}"` : ""}>\n${m.body}\n</teammate-message>`,
-            )
-            .join("\n\n"),
+          output: msgs.map((m) => `<teammate-message teammate_id="${m.from}" from=${m.from} protocol="${m.protocolType ?? "direct"}"${m.topic ? ` topic="${m.topic}"` : ""}>\n${m.body}\n</teammate-message>`).join("\n\n"),
         };
       },
     };
