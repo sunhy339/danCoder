@@ -53,6 +53,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
   rightSlot,
 }) => {
   const [open, setOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(!isEmptyTimeline);
   const [panel, setPanel] = useState<"main" | "dir" | "branch">("main");
   const [showWorktreeCreator, setShowWorktreeCreator] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -100,6 +101,10 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
       setOpen(false);
       return;
     }
+    const rect = rootRef.current?.getBoundingClientRect();
+    const spaceBelow = rect ? window.innerHeight - rect.bottom : 0;
+    const spaceAbove = rect ? rect.top : 0;
+    setOpenUpward(!isEmptyTimeline || (spaceBelow < 410 && spaceAbove > spaceBelow));
     setPanel(initialPanel);
     setShowWorktreeCreator(false);
     setOpen(true);
@@ -289,8 +294,8 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
 
         {open && (
           <div
-            className={`dc-pop absolute left-0 z-50 w-[340px] rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-3 shadow-[var(--dc-shadow-popover)] ${
-              isEmptyTimeline ? "top-full mt-1.5" : "bottom-full mb-1.5"
+            className={`dc-pop absolute left-0 z-50 w-[340px] max-h-[min(460px,calc(100vh-120px))] overflow-y-auto rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-3 shadow-[var(--dc-shadow-popover)] ${
+              openUpward ? "bottom-full mb-1.5" : "top-full mt-1.5"
             }`}
           >
             {panel === "main" && (
