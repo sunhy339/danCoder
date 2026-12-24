@@ -41,6 +41,10 @@ describe("Stage 2: Model-Aware Layered Prompt Adaptation", () => {
     expect(winPrompt).toContain("web_browser_*");
     expect(winPrompt).toContain("web_smoke_check");
     expect(winPrompt).toContain("unwired CLI flags/subcommands");
+    expect(winPrompt).toContain("out-of-the-box runnable");
+    expect(winPrompt).toContain("ask_user_question");
+    expect(winPrompt).toContain("do NOT immediately block on check_subagent(wait=true)");
+    expect(winPrompt).not.toContain("background=true, then check_subagent wait=true");
     expect(linuxPrompt).not.toContain("Windows PowerShell 5.1");
     expect(linuxPrompt).not.toContain("Get-Content/Set-Content");
     expect(linuxPrompt).toContain("Shell Discipline");
