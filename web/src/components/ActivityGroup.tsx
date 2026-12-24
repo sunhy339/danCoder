@@ -289,9 +289,14 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                         已恢复
                       </span>
                     )}
-                    {severity === "blocking" && (
+                    {severity === "blocking" && info.metaRight !== "已中止" && (
                       <span className="shrink-0 rounded bg-[var(--dc-er-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--dc-er-ink)]">
                         失败
+                      </span>
+                    )}
+                    {info.metaRight === "已中止" && (
+                      <span className="shrink-0 rounded bg-[var(--dc-wn-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--dc-wn-ink)]">
+                        已中止
                       </span>
                     )}
                   </div>
@@ -327,7 +332,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                         <FileCode2 className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    {info.metaRight && (
+                    {info.metaRight && info.metaRight !== "已中止" && (
                       <span className="min-w-[52px] text-right tabular-nums text-[var(--dc-muted)]">
                         {info.metaRight}
                       </span>
