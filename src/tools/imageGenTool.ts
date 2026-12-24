@@ -145,7 +145,6 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
         (effectiveProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1");
 
       const imageProtocol: ImageGenProtocol =
-        (args.model && /^gemini-/i.test(args.model.trim()) ? "gemini" : undefined) ||
         cfg.imageGenProtocol ||
         activeProfile?.imageGenProtocol ||
         (effectiveProtocol === "gemini" || /^gemini-/i.test(imageModel) ? "gemini" : "openai-images");

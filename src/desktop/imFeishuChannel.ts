@@ -190,8 +190,16 @@ export class ImFeishuChannel {
               return { card: { type: "raw", data: buildFeishuWorkspacesCard(this.host.callbacks.listWorkspacesText?.() ?? "", this.host.callbacks.listWorkspaces?.()) } };
             }
             if (val.cmd === "/model" && this.host.callbacks.listModels) {
-              const info = await this.host.callbacks.listModels();
-              return { card: { type: "raw", data: buildFeishuModelCard(info.current, info.models) } };
+              const info = await Promise.race([
+                Promise.resolve(this.host.callbacks.listModels()),
+                new Promise<{ current: string; models: string[] }>((resolve) =>
+                  setTimeout(() => resolve({ current: "", models: [] }), 1500),
+                ),
+              ]);
+              if (info.current || info.models.length > 0) {
+                return { card: { type: "raw", data: buildFeishuModelCard(info.current, info.models) } };
+              }
+              return { toast: { type: "info", content: "模型列表拉取较慢，请直接发送 /model 查看" } };
             }
             if (val.cmd === "/effort") {
               return { card: { type: "raw", data: buildFeishuEffortCard(this.host.callbacks.getEffort?.() ?? "medium") } };
@@ -204,11 +212,21 @@ export class ImFeishuChannel {
               return { card: { type: "raw", data: buildFeishuCostCard(costText) } };
             }
             if (val.cmd === "/compact" && this.host.callbacks.compactSession) {
-              const msg = await this.host.callbacks.compactSession();
-              return {
-                toast: { type: "success", content: "上下文压缩完成" },
-                card: { type: "raw", data: buildFeishuCard({ title: "上下文压缩", markdown: msg, template: "green" }) },
-              };
+              // Feishu card.action.trigger must return within 3s; run LLM compaction async and push result card.
+              void Promise.resolve(this.host.callbacks.compactSession())
+                .then((msg) =>
+                  chatId
+                    ? this.sendChatCard(chatId, buildFeishuCard({ title: "上下文压缩", markdown: msg, template: "green" }), msg)
+                    : undefined,
+                )
+                .catch((err: unknown) => {
+                  const errMsg = `上下文压缩失败: ${(err as Error).message || String(err)}`;
+                  this.host.pushLog("feishu", "error", errMsg);
+                  if (chatId) {
+                    void this.sendChatCard(chatId, buildFeishuCard({ title: "上下文压缩失败", markdown: errMsg, template: "red" }), errMsg);
+                  }
+                });
+              return { toast: { type: "info", content: "正在后台压缩上下文，完成后将发送结果卡片" } };
             }
             if (val.cmd === "/help") return { card: { type: "raw", data: buildFeishuHelpCard() } };
             if (val.cmd === "/new") {
@@ -273,7 +291,9 @@ export class ImFeishuChannel {
                 const att = await bufferOrStreamToImageAttachment(rawRes, `feishu-${imageKey}.png`);
                 if (att) images = [att];
               }
-              const isAgentCmd = text.startsWith("/agent ");
+              const lowerText = text.trim().toLowerCase();
+              const isAgentCmd = lowerText.startsWith("/agent ");
+              const isCompactCmd = lowerText === "/compact" || lowerText.startsWith("/compact ");
               const startedAt = Date.now();
               let progressId: string | null = null;
               let lastPatchAt = 0;
@@ -285,7 +305,7 @@ export class ImFeishuChannel {
               };
               const sendFinal = async (reply: string, cmdForCard: string) => {
                 if (reply.length <= 3200) {
-                  const trimmedCmd = cmdForCard.trim();
+                  const trimmedCmd = cmdForCard.trim().toLowerCase();
                   const modelExtra =
                     trimmedCmd === "/model" && this.host.callbacks.listModels
                       ? await this.host.callbacks.listModels()
@@ -307,6 +327,8 @@ export class ImFeishuChannel {
 
               if (isAgentCmd) {
                 progressId = await replyCard(msgId, buildFeishuProgressCard({ stage: "已接收任务，正在启动执行...", isAgent: true }), "⏳ 正在执行任务...");
+              } else if (isCompactCmd) {
+                progressId = await replyCard(msgId, buildFeishuProgressCard({ stage: "正在压缩当前会话上下文..." }), "⏳ 正在压缩上下文...");
               }
               const agentAttachments: ImOutboundAttachment[] = [];
               const handled = await this.host.handleCommonImCommand(text, "feishu", (reply) => sendFinal(reply, text), {

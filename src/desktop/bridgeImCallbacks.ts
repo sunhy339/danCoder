@@ -118,6 +118,7 @@ export function buildBridgeImCallbacks(params: BuildBridgeImCallbacksParams): Im
       const history = (opts?.history ?? []).map((m) => ({ role: m.role, content: m.content }));
       const messages = [...history, { role: "user" as const, content: prompt, images: opts?.images }];
       return controller.runOnlineAssistantChat(messages, {
+        reasoningEffort: controller.config.reasoningEffort || "low",
         onProgress: opts?.onProgress,
         onTextDelta: opts?.onTextDelta,
         onAttachment: opts?.onAttachment,

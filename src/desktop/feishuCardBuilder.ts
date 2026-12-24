@@ -283,7 +283,7 @@ export function buildFeishuReplyCardForCommand(
     permissionMode?: string;
   },
 ): FeishuInteractiveCard {
-  const cmd = commandText.trim();
+  const cmd = commandText.trim().toLowerCase();
   if (cmd === "/help" || cmd === "/start") return buildFeishuHelpCard();
   if (cmd === "/status") return buildFeishuStatusCard(replyText);
   if (cmd === "/ws" || cmd === "/projects") return buildFeishuWorkspacesCard(replyText, workspaces);

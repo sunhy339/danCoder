@@ -1,6 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import type { ImLogEntry, ImOutboundAttachment } from "./imBotHelpers.js";
+
+/**
+ * Wraps file bytes into an in-memory Readable with `.path` set so axios + form-data
+ * emits proper `filename="..."` and inferred Content-Type for Feishu multipart APIs,
+ * without holding an open OS file descriptor.
+ */
+export function createNamedUploadStream(filePath: string, fileName: string): Readable & { path: string } {
+  const buf = fs.readFileSync(filePath);
+  const stream = Readable.from(buf) as Readable & { path: string };
+  stream.path = path.basename(fileName || filePath);
+  return stream;
+}
 
 export type FeishuMediaClientLike = {
   im: {
@@ -92,11 +105,13 @@ export async function uploadAndSendFeishuAttachment(
   };
 
   try {
-    if (attachment.kind === "image") {
+    const fileName = path.basename(attachment.fileName || attachment.filePath);
+    // Feishu /im/v1/images enforces a 10MB limit; larger images automatically fall back to file upload (up to 25MB).
+    if (attachment.kind === "image" && stat.size <= 10 * 1024 * 1024) {
       const uploadRes = await client.im.v1.image.create({
         data: {
           image_type: "message",
-          image: fs.readFileSync(attachment.filePath),
+          image: createNamedUploadStream(attachment.filePath, fileName) as unknown as Buffer,
         },
       });
       const imageKey = uploadRes?.image_key ?? uploadRes?.data?.image_key;
@@ -107,12 +122,11 @@ export async function uploadAndSendFeishuAttachment(
       return { ok: true };
     }
 
-    const fileName = path.basename(attachment.fileName || attachment.filePath);
     const uploadRes = await client.im.v1.file.create({
       data: {
         file_type: inferFeishuFileType(fileName),
         file_name: fileName,
-        file: fs.readFileSync(attachment.filePath),
+        file: createNamedUploadStream(attachment.filePath, fileName) as unknown as Buffer,
       },
     });
     const fileKey = uploadRes?.file_key ?? uploadRes?.data?.file_key;

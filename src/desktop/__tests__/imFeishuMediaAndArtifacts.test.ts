@@ -11,6 +11,7 @@ import {
 } from "../feishuCardBuilder.js";
 import { ImBotManager } from "../imBotManager.js";
 import {
+  createNamedUploadStream,
   inferFeishuFileType,
   sendFeishuOutboundAttachments,
   uploadAndSendFeishuAttachment,
@@ -74,7 +75,11 @@ describe("Feishu media upload & online artifact tools", () => {
     });
 
     expect(imageCreate).toHaveBeenCalledTimes(1);
+    expect((imageCreate.mock.calls[0]?.[0]?.data?.image as { path?: string })?.path).toBe("avatar.png");
     expect(fileCreate).toHaveBeenCalledTimes(1);
+    expect((fileCreate.mock.calls[0]?.[0]?.data?.file as { path?: string })?.path).toBe("weekly.md");
+    const namedStream = createNamedUploadStream(pngPath, "custom.png");
+    expect(namedStream.path).toBe("custom.png");
     expect(msgReply).toHaveBeenCalledTimes(2);
     expect(msgReply).toHaveBeenNthCalledWith(1, {
       path: { message_id: "om_src" },
@@ -168,17 +173,17 @@ describe("Feishu media upload & online artifact tools", () => {
       replies.push(msg);
     };
 
-    expect(await mgr.handleCommonImCommand("/model gpt-6.2-sol", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Model gpt-6.2-sol", "feishu", send)).toBe(true);
     expect(model).toBe("gpt-6.2-sol");
-    expect(await mgr.handleCommonImCommand("/effort low", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Effort low", "feishu", send)).toBe(true);
     expect(effort).toBe("low");
-    expect(await mgr.handleCommonImCommand("/mode auto-edit", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Mode auto-edit", "feishu", send)).toBe(true);
     expect(perm).toBe("auto-edit");
-    expect(await mgr.handleCommonImCommand("/cost", "feishu", send)).toBe(true);
-    expect(await mgr.handleCommonImCommand("/compact", "feishu", send)).toBe(true);
-    expect(await mgr.handleCommonImCommand("/team on", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Cost", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Compact", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Team on", "feishu", send)).toBe(true);
     expect(team).toBe(true);
-    expect(await mgr.handleCommonImCommand("/reset", "feishu", send)).toBe(true);
+    expect(await mgr.handleCommonImCommand("/Reset", "feishu", send)).toBe(true);
     expect(replies.some((r) => r.includes("sess-new"))).toBe(true);
 
     const modelCard = buildFeishuModelCard("gpt-6.2-sol", ["gpt-6-luna", "gpt-6.2-sol"]);

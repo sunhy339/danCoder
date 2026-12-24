@@ -253,18 +253,23 @@ export class ImBotManager {
       onAttachment?: (attachment: ImOutboundAttachment) => void;
     },
   ): Promise<boolean> {
-    const relayRes = this.tryHandleApprovalReply(text, channel);
+    const trimmed = text.trim();
+    const spaceIdx = trimmed.indexOf(" ");
+    const cmdToken = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+    const cmdArg = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+
+    const relayRes = this.tryHandleApprovalReply(trimmed, channel);
     if (relayRes.matched) { await sendReply(relayRes.reply); return true; }
-    if (text === "/start" || text === "/help") {
+    if (cmdToken === "/start" || cmdToken === "/help") {
       const idLine = extraHint?.chatId !== undefined ? `你的 Chat ID: ${extraHint.chatId}\n\n` : "";
       await sendReply(
         `DanCoder 远程助手已就绪（默认通用模式）。\n${idLine}可用指令：\n/model [模型名] - 查看或切换当前 AI 模型\n/effort [none|low|medium|high|xhigh] - 查看或切换思考强度\n/mode [default|auto-edit|plan|bypass] - 查看或切换执行权限模式\n/team [on|off] - 开关智能体团队并行协作模式\n/cost - 查看当前会话 Token、缓存命中率与费用\n/compact - 压缩当前会话上下文释放窗口\n/status - 查看当前运行模式、可用能力与模型状态\n/ws - 切换「通用模式（不绑项目）」或绑定本地项目（/ws 0 退回通用模式）\n/agent <任务> - 在已绑定的项目中运行完整工具链（支持远程审批、进度刷新与文件回传）\n/new（或 /reset）- 清空多轮记忆并开启新会话\n/stop - 中断当前任务\n直接发消息或图片即可多轮对话、生成图片、生成并回传文档/表格/代码文件、联网搜索及调用在线 MCP 工具（不触碰本机项目）。`,
       );
       return true;
     }
-    if (text === "/status") { await sendReply(this.callbacks.getStatusText()); return true; }
-    if (text === "/model" || text.startsWith("/model ")) {
-      const target = text.slice(6).trim();
+    if (cmdToken === "/status") { await sendReply(this.callbacks.getStatusText()); return true; }
+    if (cmdToken === "/model") {
+      const target = cmdArg;
       if (!target) {
         if (this.callbacks.listModels) {
           const info = await this.callbacks.listModels();
@@ -281,8 +286,8 @@ export class ImBotManager {
       this.pushLog(channel, "info", msg);
       return true;
     }
-    if (text === "/effort" || text.startsWith("/effort ")) {
-      const target = text.slice(7).trim();
+    if (cmdToken === "/effort") {
+      const target = cmdArg;
       if (!target) {
         const cur = this.callbacks.getEffort ? this.callbacks.getEffort() : "medium";
         await sendReply(`当前推理强度：${cur}\n可选档位：none | low | medium | high | xhigh\n发送 /effort <档位> 切换。`);
@@ -294,8 +299,8 @@ export class ImBotManager {
       this.pushLog(channel, "info", msg);
       return true;
     }
-    if (text === "/mode" || text.startsWith("/mode ")) {
-      const target = text.slice(5).trim();
+    if (cmdToken === "/mode") {
+      const target = cmdArg;
       if (!target) {
         const cur = this.callbacks.getPermissionMode ? this.callbacks.getPermissionMode() : "default";
         await sendReply(`当前权限模式：${cur}\n可选：default（询问）| auto-edit（自动编辑）| plan（计划）| bypass（跳过）\n发送 /mode <模式> 切换。`);
@@ -307,49 +312,47 @@ export class ImBotManager {
       this.pushLog(channel, "info", msg);
       return true;
     }
-    if (text === "/cost") {
+    if (cmdToken === "/cost") {
       const msg = this.callbacks.getCostText ? await this.callbacks.getCostText() : "当前未启用费用统计。";
       await sendReply(msg);
       return true;
     }
-    if (text === "/compact" || text.startsWith("/compact ")) {
+    if (cmdToken === "/compact") {
       if (!this.callbacks.compactSession) { await sendReply("当前未启用远程上下文压缩。"); return true; }
-      const focus = text.slice(8).trim() || undefined;
+      const focus = cmdArg || undefined;
       const msg = await this.callbacks.compactSession(focus);
       await sendReply(msg);
       this.pushLog(channel, "info", "已通过 IM 执行上下文压缩");
       return true;
     }
-    if (text === "/team" || text.startsWith("/team ")) {
+    if (cmdToken === "/team") {
       if (!this.callbacks.toggleTeamMode) { await sendReply("当前未启用远程团队模式开关。"); return true; }
-      const arg = text.slice(5).trim() || undefined;
+      const arg = cmdArg || undefined;
       const msg = await this.callbacks.toggleTeamMode(arg);
       await sendReply(msg);
       this.pushLog(channel, "info", msg);
       return true;
     }
-    if (text === "/ws" || text === "/projects") {
-      await sendReply(this.callbacks.listWorkspacesText ? this.callbacks.listWorkspacesText() : "当前未启用多项目切换。");
-      return true;
-    }
-    if (text.startsWith("/ws ") || text.startsWith("/projects ")) {
-      const target = text.replace(/^\/(?:ws|projects)\s+/i, "").trim();
-      if (!target) { await sendReply(this.callbacks.listWorkspacesText?.() ?? "用法: /ws <项目序号或名称>"); return true; }
+    if (cmdToken === "/ws" || cmdToken === "/projects") {
+      if (!cmdArg) {
+        await sendReply(this.callbacks.listWorkspacesText ? this.callbacks.listWorkspacesText() : "当前未启用多项目切换。");
+        return true;
+      }
       if (!this.callbacks.switchWorkspace) { await sendReply("当前未启用远程项目切换。"); return true; }
-      const resMsg = await this.callbacks.switchWorkspace(target);
+      const resMsg = await this.callbacks.switchWorkspace(cmdArg);
       await sendReply(resMsg);
       this.pushLog(channel, "info", resMsg);
       return true;
     }
-    if (text === "/stop") { this.callbacks.interruptCurrent(); await sendReply("已发送中断信号。"); return true; }
-    if (text === "/new" || text === "/clear" || text === "/reset") {
+    if (cmdToken === "/stop") { this.callbacks.interruptCurrent(); await sendReply("已发送中断信号。"); return true; }
+    if (cmdToken === "/new" || cmdToken === "/clear" || cmdToken === "/reset") {
       if (extraHint?.chatKey) this.chatMemory.clear(extraHint.chatKey);
       const sid = await this.callbacks.startNewSession();
       await sendReply(`已清空多轮记忆并新建会话: ${sid}`);
       return true;
     }
-    if (text === "/agent" || text.startsWith("/agent ")) {
-      const task = text.slice(6).trim();
+    if (cmdToken === "/agent") {
+      const task = cmdArg;
       if (!task) {
         await sendReply("用法: /agent <任务描述>（将在当前选定项目中运行完整工具链与权限审批中继，可先用 /ws 切换项目）");
         return true;
