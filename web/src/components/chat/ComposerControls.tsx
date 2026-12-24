@@ -7,7 +7,9 @@ import { BypassPermissionModal } from "../ui/ConfirmModal";
 import { useChatStore } from "../../stores/chatStore";
 
 export const SLASH_HINTS = [
+  { cmd: "/team", desc: "开启或关闭智能体团队并行协作模式（/team on | off）" },
   { cmd: "/goal", desc: "长任务自主闭环：持续推进直到验收通过（/goal 目标 --verify \"npm test\"）" },
+  { cmd: "/config", desc: "查看或临时调整会话参数（如 /config set maxContextTokens 50000 --session）" },
   { cmd: "/btw", desc: "顺便问一句：基于当前上下文快问，不写入主会话历史" },
   { cmd: "/init", desc: "自动扫描仓库结构并生成项目级 DANCODER.md 说明书" },
   { cmd: "/branch", desc: "从当前对话节点分叉出一条平行会话分支（保留原会话）" },

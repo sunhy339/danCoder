@@ -23,6 +23,14 @@ export function extractMentions(text: string): string[] {
   return found;
 }
 
+const BUILTIN_SLASH_CMDS = new Set([
+  "team", "goal", "btw", "init", "branch", "undo", "rewind", "loop", "grill", "handoff",
+  "learn", "insights", "wf", "workflow", "review", "ultrareview", "acp", "plan", "diff",
+  "commit", "repomap", "compact", "cost", "plugins", "lsp", "agents", "permissions",
+  "config", "mode", "clear", "resume", "context", "help", "doctor", "trust", "mcp",
+  "skills", "status", "model", "fast", "export", "memory",
+]);
+
 export const UserMessageContent: React.FC<{
   text: string;
   onOpenFileTab?: (relPath: string) => void;
@@ -33,24 +41,35 @@ export const UserMessageContent: React.FC<{
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
 
-  // Optional leading /skill or /mcp:server command token
+  // Optional leading /command, /skill or /mcp:server token
   const leadingMatch = /^\/(mcp:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+)(?=$|\s)/.exec(source);
   if (leadingMatch) {
     const full = leadingMatch[0];
     const body = leadingMatch[1];
     const isMcp = body.startsWith("mcp:");
+    const isBuiltinCmd = !isMcp && BUILTIN_SLASH_CMDS.has(body.toLowerCase());
     nodes.push(
-      <span
-        key="leading-cmd"
-        className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-brand-soft)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[var(--dc-brand-ink)]"
-      >
-        {isMcp ? (
-          <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
-        ) : (
-          <Box className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
-        )}
-        <span>{full}</span>
-      </span>,
+      isBuiltinCmd ? (
+        <span
+          key="leading-cmd"
+          className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-surface-2)] px-1.5 py-[1px] mx-[1px] font-mono text-[12.5px] font-medium text-[var(--dc-text)]"
+        >
+          <Terminal className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
+          <span>{full}</span>
+        </span>
+      ) : (
+        <span
+          key="leading-cmd"
+          className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-brand-soft)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[var(--dc-brand-ink)]"
+        >
+          {isMcp ? (
+            <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
+          ) : (
+            <Box className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
+          )}
+          <span>{full}</span>
+        </span>
+      ),
     );
     cursor = full.length;
   }

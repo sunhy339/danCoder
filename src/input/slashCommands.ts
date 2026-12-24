@@ -340,26 +340,28 @@ export async function handleSlashCommand(
 
     case "team": {
       if (!ctx.getAgentTeamMode || !ctx.setAgentTeamMode) {
-        return { handled: true, output: "Agent Team mode is not available in this runtime." };
+        return { handled: true, output: "当前运行环境不支持智能体团队协作模式。" };
       }
       const lower = arg.trim().toLowerCase();
+      const onMsg = "已开启智能体团队协作模式（Team Lead：支持并行派发子代理与 Worktree 隔离，同时保留主代理直接编辑与运行验证命令能力）。";
+      const offMsg = "已关闭智能体团队协作模式，恢复默认单代理协作。";
       if (!lower) {
         const next = !ctx.getAgentTeamMode();
         ctx.setAgentTeamMode(next);
-        return {
-          handled: true,
-          output: `Agent Team mode is now ${next ? "ON (parallel subagents + independent verification)" : "OFF"}.`,
-        };
+        return { handled: true, output: next ? onMsg : offMsg };
       }
       if (lower === "on" || lower === "true" || lower === "1") {
         ctx.setAgentTeamMode(true);
-        return { handled: true, output: "Agent Team mode is now ON (parallel subagents + independent verification)." };
+        return { handled: true, output: onMsg };
       }
       if (lower === "off" || lower === "false" || lower === "0") {
         ctx.setAgentTeamMode(false);
-        return { handled: true, output: "Agent Team mode is now OFF." };
+        return { handled: true, output: offMsg };
       }
-      return { handled: true, output: `Agent Team mode: ${ctx.getAgentTeamMode() ? "ON" : "OFF"}. Usage: /team [on|off]` };
+      return {
+        handled: true,
+        output: `当前智能体团队协作模式：${ctx.getAgentTeamMode() ? "已开启" : "已关闭"}（用法：/team on | off）`,
+      };
     }
 
     case "doctor":
