@@ -264,7 +264,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
             type="button"
             onClick={() => openPopover("main")}
             title="运行位置、分支与独立工作树"
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11.5px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
           >
             {isWorktree ? (
               <GitFork className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
@@ -297,17 +297,17 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
               <div>
                 <div className="px-1.5 pb-2 text-[11.5px] font-medium text-[var(--dc-muted)]">运行位置</div>
 
-                <div className="divide-y divide-[var(--dc-border-subtle)]">
+                <div className="space-y-0.5">
                   <button
                     type="button"
                     onClick={() => setPanel("dir")}
-                    className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 text-left hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <FolderGit2 className="h-4 w-4 shrink-0 text-[var(--dc-text-2)]" />
                       <span className="min-w-0">
-                        <span className="block text-[12.5px] font-medium text-[var(--dc-text)]">目录</span>
-                        <span className="block truncate text-[11.5px] text-[var(--dc-muted)]">{wsName}</span>
+                        <span className="block text-[13px] font-medium text-[var(--dc-text)]">目录</span>
+                        <span className="block truncate text-[12px] text-[var(--dc-muted)]">{wsName}</span>
                       </span>
                     </span>
                     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--dc-subtle)]" />
@@ -317,13 +317,13 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                     <button
                       type="button"
                       onClick={() => setPanel("branch")}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 text-left hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <GitBranch className="h-4 w-4 shrink-0 text-[var(--dc-text-2)]" />
                         <span className="min-w-0">
-                          <span className="block text-[12.5px] font-medium text-[var(--dc-text)]">分支</span>
-                          <span className="block truncate font-mono text-[11.5px] text-[var(--dc-muted)]">
+                          <span className="block text-[13px] font-medium text-[var(--dc-text)]">分支</span>
+                          <span className="block truncate text-[12px] text-[var(--dc-muted)]">
                             {gitBranch} · 当前分支
                           </span>
                         </span>
@@ -365,7 +365,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                       }}
                       className={`flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
                         !isWorktree && !showWorktreeCreator
-                          ? "border-[var(--dc-brand)] bg-[var(--dc-brand-soft)]/50"
+                          ? "border-[1.5px] border-[var(--dc-brand)] bg-[var(--dc-brand-soft)]/60"
                           : "border-[var(--dc-border)] hover:bg-[var(--dc-hover)]"
                       }`}
                     >
@@ -379,8 +379,8 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                         {!isWorktree && !showWorktreeCreator && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-[12.5px] font-medium text-[var(--dc-text)]">当前工作树</span>
-                        <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--dc-muted)]">
+                        <span className="block text-[13px] font-medium text-[var(--dc-text)]">当前工作树</span>
+                        <span className="mt-0.5 block text-[11.5px] leading-relaxed text-[var(--dc-muted)]">
                           直接在项目目录中工作，改动立即出现在 {mainWorktree?.branch || gitBranch} 上。
                         </span>
                       </span>
@@ -389,7 +389,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                     <div
                       className={`rounded-xl border transition-colors ${
                         isWorktree || showWorktreeCreator
-                          ? "border-[var(--dc-brand)] bg-[var(--dc-brand-soft)]/50"
+                          ? "border-[1.5px] border-[var(--dc-brand)] bg-[var(--dc-brand-soft)]/60"
                           : "border-[var(--dc-border)] hover:bg-[var(--dc-hover)]"
                       }`}
                     >
@@ -408,8 +408,8 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                           {(isWorktree || showWorktreeCreator) && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
                         </span>
                         <span className="min-w-0">
-                          <span className="block text-[12.5px] font-medium text-[var(--dc-text)]">独立工作树</span>
-                          <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--dc-muted)]">
+                          <span className="block text-[13px] font-medium text-[var(--dc-text)]">独立工作树</span>
+                          <span className="mt-0.5 block text-[11.5px] leading-relaxed text-[var(--dc-muted)]">
                             为本会话创建隔离 worktree，安全实验，合并前不影响 {mainWorktree?.branch || gitBranch}。
                           </span>
                         </span>

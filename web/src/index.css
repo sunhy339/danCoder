@@ -10,9 +10,12 @@
   --dc-surface-2: #f5f5f3;
   --dc-code-bg: #f9f9f7;
   --dc-border: rgba(0, 0, 0, 0.065);
+  --dc-border-subtle: rgba(0, 0, 0, 0.045);
   --dc-border-strong: rgba(0, 0, 0, 0.13);
   --dc-text: #18181b;
+  --dc-text-1: #18181b;
   --dc-text-2: #3f3f46;
+  --dc-text-3: #71717a;
   --dc-muted: #71717a;
   --dc-subtle: #a1a1aa;
   --dc-hover: rgba(0, 0, 0, 0.04);
@@ -55,6 +58,7 @@
   --dc-shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.055), 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px -4px rgba(0, 0, 0, 0.05);
   --dc-shadow-composer: 0 0 0 1px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.04), 0 8px 20px -10px rgba(0, 0, 0, 0.07);
   --dc-shadow-overlay: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04), 0 10px 24px -8px rgba(0, 0, 0, 0.09);
+  --dc-shadow-popover: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.06), 0 14px 32px -6px rgba(0, 0, 0, 0.11);
   --dc-chat-font-size: 14px;
 }
 
@@ -69,9 +73,12 @@ html.dark {
   --dc-surface-2: #1f232c;
   --dc-code-bg: #1b1f27;
   --dc-border: rgba(255, 255, 255, 0.08);
+  --dc-border-subtle: rgba(255, 255, 255, 0.055);
   --dc-border-strong: rgba(255, 255, 255, 0.15);
   --dc-text: #eceef2;
+  --dc-text-1: #eceef2;
   --dc-text-2: #c5cbd6;
+  --dc-text-3: #8b93a2;
   --dc-muted: #8b93a2;
   --dc-subtle: #646c7a;
   --dc-hover: rgba(255, 255, 255, 0.055);
@@ -114,6 +121,7 @@ html.dark {
   --dc-shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 12px -4px rgba(0, 0, 0, 0.30);
   --dc-shadow-composer: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.26), 0 10px 24px -10px rgba(0, 0, 0, 0.38);
   --dc-shadow-overlay: 0 0 0 0.5px rgba(255, 255, 255, 0.10), 0 2px 8px rgba(0, 0, 0, 0.28), 0 12px 28px -8px rgba(0, 0, 0, 0.44);
+  --dc-shadow-popover: 0 0 0 0.5px rgba(255, 255, 255, 0.09), 0 4px 14px rgba(0, 0, 0, 0.34), 0 16px 36px -6px rgba(0, 0, 0, 0.50);
 }
 
 @layer base {
