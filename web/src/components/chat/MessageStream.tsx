@@ -75,6 +75,7 @@ interface MessageStreamProps {
   onQuickCommand: (cmd: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
+  onOpenSubagent?: (id: string) => void;
   onOpenWorkflowPane?: () => void;
   onOpenWorkflowStudio?: () => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
@@ -105,6 +106,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   onQuickCommand,
   onOpenDiffTab,
   onOpenFileTab,
+  onOpenSubagent,
   onOpenWorkflowPane,
   onOpenWorkflowStudio,
   onResolveApproval,
@@ -372,6 +374,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       onQuickCommand={onQuickCommand}
       onOpenDiffTab={onOpenDiffTab}
       onOpenFileTab={onOpenFileTab}
+      onOpenSubagent={onOpenSubagent}
       onOpenWorkflowPane={onOpenWorkflowPane}
       onOpenWorkflowStudio={onOpenWorkflowStudio}
       onResolveApproval={onResolveApproval}

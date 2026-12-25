@@ -22,6 +22,7 @@ import { ToolDetail } from "./chat/ToolDetail";
 import { DeferredOutput } from "./chat/DeferredOutput";
 import { GenericToolCard, ShellToolCard, ThinkingProse } from "./chat/ActivityToolCards";
 import { SubagentReportCard } from "./chat/SubagentReportCard";
+import { isSubagentDispatchTool, SubagentDispatchGroup } from "./chat/SubagentDispatchGroup";
 import {
   buildGroupSummary,
   computeToolErrorSeverity,
@@ -47,6 +48,7 @@ interface ActivityGroupProps {
   subagents?: AppState["subagents"];
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
+  onOpenSubagent?: (id: string) => void;
 }
 
 const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({ category, running }) => {
@@ -82,14 +84,28 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
   subagents,
   onOpenDiffTab,
   onOpenFileTab,
+  onOpenSubagent,
 }) => {
+  const { regularItems, subagentItems } = useMemo(() => {
+    const regular: ActivityTimelineItem[] = [];
+    const sub: ActivityTimelineItem[] = [];
+    for (const it of items) {
+      if (isSubagentDispatchTool(it)) sub.push(it);
+      else regular.push(it);
+    }
+    return { regularItems: regular, subagentItems: sub };
+  }, [items]);
+
   const effectiveGroupId = groupId || (items[0] ? `grp-${items[0].id}` : "");
   const rememberedGroupOpen = effectiveGroupId ? disclosureMemory.get(`grp:${effectiveGroupId}`) : undefined;
-  const { title, totalMs, running, hasBlockingError } = useMemo(() => buildGroupSummary(items), [items]);
-  const hasWaitingApproval = items.some(
+  const { title, totalMs, running, hasBlockingError } = useMemo(
+    () => buildGroupSummary(regularItems),
+    [regularItems],
+  );
+  const hasWaitingApproval = regularItems.some(
     (it) => it.kind === "tool" && it.status === "running" && Boolean(pendingApprovalCallIds?.has(it.callId)),
   );
-  const hasActivelyRunning = items.some(
+  const hasActivelyRunning = regularItems.some(
     (it) =>
       (it.kind === "thinking" && Boolean(it.streaming)) ||
       (it.kind === "tool" && it.status === "running" && !pendingApprovalCallIds?.has(it.callId)),
@@ -149,34 +165,57 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
 
   const durationText = fmtDuration(totalMs);
 
-  // Single standalone thinking block: calm cc-haha inline disclosure
-  if (items.length === 1 && items[0].kind === "thinking") {
-    const only = items[0];
+  // Pure subagent dispatch group: render directly as sleek dispatch card(s)
+  if (regularItems.length === 0 && subagentItems.length > 0) {
     return (
-      <div className="my-1.5">
-        <button
-          onClick={toggleGroup}
-          className="group inline-flex items-center gap-1 py-0.5 text-[12.5px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
-        >
-          {only.streaming && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--dc-brand)]" />}
-          <span>{only.streaming ? "思考中..." : "已思考"}</span>
-          {durationText && <span className="ml-0.5 font-mono text-[11.5px] tabular-nums text-[var(--dc-subtle)]">{durationText}</span>}
-          {groupOpen ? (
-            <ChevronDown className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
+      <SubagentDispatchGroup
+        groupId={effectiveGroupId}
+        items={subagentItems}
+        subagents={subagents}
+        onOpenSubagent={onOpenSubagent}
+      />
+    );
+  }
+
+  // Single standalone thinking block: calm cc-haha inline disclosure
+  if (regularItems.length === 1 && regularItems[0].kind === "thinking") {
+    const only = regularItems[0];
+    return (
+      <>
+        <div className="my-1.5">
+          <button
+            onClick={toggleGroup}
+            className="group inline-flex items-center gap-1 py-0.5 text-[12.5px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
+          >
+            {only.streaming && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--dc-brand)]" />}
+            <span>{only.streaming ? "思考中..." : "已思考"}</span>
+            {durationText && <span className="ml-0.5 font-mono text-[11.5px] tabular-nums text-[var(--dc-subtle)]">{durationText}</span>}
+            {groupOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
+            )}
+          </button>
+          {groupOpen && (
+            <div className="mt-2 ml-0.5 border-l-2 border-[var(--dc-border)] pl-3.5">
+              <ThinkingProse raw={only.text} />
+            </div>
           )}
-        </button>
-        {groupOpen && (
-          <div className="mt-2 ml-0.5 border-l-2 border-[var(--dc-border)] pl-3.5">
-            <ThinkingProse raw={only.text} />
-          </div>
+        </div>
+        {subagentItems.length > 0 && (
+          <SubagentDispatchGroup
+            groupId={effectiveGroupId}
+            items={subagentItems}
+            subagents={subagents}
+            onOpenSubagent={onOpenSubagent}
+          />
         )}
-      </div>
+      </>
     );
   }
 
   return (
+    <>
     <div className="my-1.5">
       {/* Calm cc-haha Group Summary Header */}
       <button
@@ -202,7 +241,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
       {/* Expanded Step List — Whisper-thin vertical hairline aligned dead-center through icon column (cc-haha style) */}
       {groupOpen && (
         <div className="relative mt-1 space-y-0.5 pl-6 before:pointer-events-none before:absolute before:left-[9px] before:top-3 before:bottom-3 before:w-px before:bg-[var(--dc-border)]">
-          {items.map((item, itemIdx) => {
+          {regularItems.map((item, itemIdx) => {
             const isRowOpen = Boolean(openRowIds[item.id]);
 
             if (item.kind === "thinking") {
@@ -241,7 +280,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
             }
 
             const info = describeTool(item);
-            const severity = computeToolErrorSeverity(items, itemIdx);
+            const severity = computeToolErrorSeverity(regularItems, itemIdx);
             const diffStats = item.diffStats ?? countDiffLines(item.diff);
             const isAwaitingApproval =
               item.status === "running" && Boolean(pendingApprovalCallIds?.has(item.callId));
@@ -450,6 +489,15 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
         </div>
       )}
     </div>
+    {subagentItems.length > 0 && (
+      <SubagentDispatchGroup
+        groupId={effectiveGroupId}
+        items={subagentItems}
+        subagents={subagents}
+        onOpenSubagent={onOpenSubagent}
+      />
+    )}
+    </>
   );
 });
 ActivityGroup.displayName = "ActivityGroup";

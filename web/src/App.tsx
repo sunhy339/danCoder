@@ -331,6 +331,10 @@ export const App: React.FC = () => {
                           }}
                           onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                           onOpenFileTab={(p) => void handleOpenFileTab(p)}
+                          onOpenSubagent={(id) => {
+                            setActiveView("chat");
+                            setActiveSubagentId(id);
+                          }}
                           onResumeSession={(id) => void handleResumeSession(id)}
                           onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
                           onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}

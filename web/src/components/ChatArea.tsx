@@ -56,6 +56,7 @@ interface ChatAreaProps {
   onOpenWorkflowStudio?: (workflowId?: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
+  onOpenSubagent?: (id: string) => void;
   onResumeSession?: (id: string) => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (
@@ -98,6 +99,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenWorkflowStudio,
   onOpenDiffTab,
   onOpenFileTab,
+  onOpenSubagent,
   onResumeSession,
   onResolveApproval,
   onResolveQuestion,
@@ -312,6 +314,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           onQuickCommand={onQuickCommand}
           onOpenDiffTab={onOpenDiffTab}
           onOpenFileTab={onOpenFileTab}
+          onOpenSubagent={onOpenSubagent}
           onOpenWorkflowPane={onOpenWorkflowPane}
           onOpenWorkflowStudio={onOpenWorkflowStudio}
           onResolveApproval={onResolveApproval}

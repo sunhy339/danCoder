@@ -41,6 +41,7 @@ export interface MessageEntryRendererProps {
   onQuickCommand: (cmd: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
+  onOpenSubagent?: (id: string) => void;
   onOpenWorkflowPane?: () => void;
   onOpenWorkflowStudio?: () => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
@@ -74,6 +75,7 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
   onQuickCommand,
   onOpenDiffTab,
   onOpenFileTab,
+  onOpenSubagent,
   onOpenWorkflowPane,
   onOpenWorkflowStudio,
   onResolveApproval,
@@ -91,6 +93,7 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
           subagents={subagents}
           onOpenDiffTab={onOpenDiffTab}
           onOpenFileTab={onOpenFileTab}
+          onOpenSubagent={onOpenSubagent}
         />
       </TimelineItemBoundary>
     );
