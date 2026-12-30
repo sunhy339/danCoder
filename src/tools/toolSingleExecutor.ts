@@ -15,9 +15,9 @@ import {
   unwrapDeferredToolCall,
 } from "./deferredToolBridge.js";
 import type { HookEngine } from "./hookEngine.js";
-import { guardToolOutput } from "./outputGuard.js";
+import { guardToolOutput } from "../core/outputGuard.js";
 import type { PermissionGate } from "./permissionGate.js";
-import { formatZodValidationErrorForLLM, normalizeToolArguments } from "./toolCallAdapter.js";
+import { formatZodValidationErrorForLLM, normalizeToolArguments } from "../core/toolCallAdapter.js";
 import { COORDINATOR_MODE_ALLOWED_TOOLS, prepareToolCallArguments } from "./toolBatchPartitioner.js";
 import { runScheduled, WriteReservation } from "./toolScheduling.js";
 

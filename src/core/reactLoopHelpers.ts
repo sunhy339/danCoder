@@ -17,11 +17,26 @@ import {
 } from "./contextManager.js";
 import type { SessionStore } from "./sessionStore.js";
 import { SessionWriteError } from "./sessionWrites.js";
-import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
-import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
-import { rescueTextEmbeddedToolCalls } from "../tools/toolCallTextFallback.js";
+import { resolveCanonicalToolName } from "./toolCallAdapter.js";
+import { rescueTextEmbeddedToolCalls } from "./toolCallTextFallback.js";
 
 import type { RuntimeToolManifest } from "./promptAdapter.js";
+
+export interface StreamingToolRunner {
+  /** Called as soon as a tool call finishes streaming from the LLM. */
+  enqueue(call: ToolCall): void;
+  /** Cancels any speculative in-flight early tool runs (e.g. stream error/fallback/abort). */
+  discard(): void;
+  /**
+   * Awaits any early-started read-only tools, executes remaining queued tools via the
+   * order-preserving batch executor, and returns results strictly in original `allCalls` order.
+   */
+  finalize(allCalls: ToolCall[], turnId: string, step: number): Promise<ToolResultBatch>;
+  /** Diagnostic count of tool calls that launched early during LLM streaming. */
+  getEarlyStartedCount(): number;
+  /** Call IDs of speculative tools that were started early during streaming. */
+  getEarlyStartedCallIds(): string[];
+}
 
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];

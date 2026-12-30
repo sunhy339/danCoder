@@ -13,7 +13,7 @@ import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
-import { normalizeToolArguments } from "../tools/toolCallAdapter.js";
+import { normalizeToolArguments } from "../core/toolCallAdapter.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import type { HarnessScenarioResult } from "./harnessRegressionSuite.js";
 

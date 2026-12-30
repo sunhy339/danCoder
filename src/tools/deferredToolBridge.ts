@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolCall, ToolDefinition } from "../contracts/types.js";
-import { resolveCanonicalToolName, tryRepairMalformedJson } from "./toolCallAdapter.js";
+import { resolveCanonicalToolName, tryRepairMalformedJson } from "../core/toolCallAdapter.js";
 
 export const TOOL_SEARCH_NAME = "tool_search";
 export const CALL_DEFERRED_TOOL_NAME = "call_deferred_tool";

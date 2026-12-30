@@ -6,7 +6,7 @@ import type { DanCoderConfig, LLMProvider, StreamChunk } from "../../contracts/t
 import { resolveSubagentModelSpec, createSubagentWorktreeTool } from "../subagentLifecycle.js";
 import { TeamCollaborationHub } from "../teamCollaboration.js";
 import { createAcpWorkflowTools, type WorkflowToolHost } from "../../workflow/toolFactory.js";
-import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
+import { normalizeToolArguments } from "../../core/toolCallAdapter.js";
 import { COORDINATOR_MODE_ALLOWED_TOOLS } from "../../tools/toolPipeline.js";
 import { BUILTIN_AGENT_ROLES } from "../agentRoleStore.js";
 import { HeadlessBrowserSession, HEADLESS_BROWSER_TOOL_NAMES } from "../headlessBrowserSession.js";

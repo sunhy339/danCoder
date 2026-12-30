@@ -34,7 +34,7 @@ import {
   normalizeToolArguments,
   resolveCanonicalToolName,
   tryRepairMalformedJson,
-} from "../toolCallAdapter.js";
+} from "../../core/toolCallAdapter.js";
 import { createBuiltinTools } from "../builtinTools.js";
 import { ToolPipeline } from "../toolPipeline.js";
 

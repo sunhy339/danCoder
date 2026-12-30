@@ -4,7 +4,7 @@ import { TeamAutonomousCoordinator } from "../teamAutonomousCoordinator.js";
 import { resolveSubagentModelSpec, formatAvailableModelCatalog } from "../subagentLifecycle.js";
 import { isBrowserVerificationTool } from "../../core/verificationGates.js";
 import { computeBatchSignature, isDoomLoop } from "../../core/reactLoopHelpers.js";
-import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
+import { normalizeToolArguments } from "../../core/toolCallAdapter.js";
 
 describe("TeamCollaborationHub", () => {
   it("supports peer-to-peer messages, broadcasts, and unread tracking", () => {

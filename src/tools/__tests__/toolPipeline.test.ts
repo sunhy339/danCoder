@@ -9,7 +9,7 @@ import { HookEngine } from "../hookEngine.js";
 import { PermissionGate, deriveScopeRule } from "../permissionGate.js";
 import { LocalGuardedSandbox, NativeOsSandbox, resolveSafePath, resolveSafeReadPath, sanitizeEnvForSandbox } from "../sandbox.js";
 import { ToolPipeline } from "../toolPipeline.js";
-import { guardToolOutput } from "../outputGuard.js";
+import { guardToolOutput } from "../../core/outputGuard.js";
 
 function makeConfig(dir: string): DanCoderConfig {
   return {

@@ -8,7 +8,7 @@ import { runShellCommand } from "../../workflow/workspaceGit.js";
 import { createCommandExecutionPolicy } from "../commandExecutionPolicy.js";
 import { createBuiltinTools } from "../builtinTools.js";
 import { NativeOsSandbox } from "../sandbox.js";
-import { normalizeToolArguments } from "../toolCallAdapter.js";
+import { normalizeToolArguments } from "../../core/toolCallAdapter.js";
 import { PermissionGate } from "../permissionGate.js";
 
 const tempDirs: string[] = [];

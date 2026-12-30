@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { getTrustedReadOnlyRoots, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
-import { normalizeReadFileRange } from "./toolCallAdapter.js";
+import { normalizeReadFileRange } from "../core/toolCallAdapter.js";
 import { fastGlobFiles, fastGrepFiles } from "./fastSearch.js";
 import { detectMediaMimeFromPath, readMediaAttachmentFromFile } from "../core/mediaHelper.js";
 

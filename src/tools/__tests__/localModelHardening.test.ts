@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { locateEditMatches } from "../editFileMatcher.js";
 import { createBuiltinTools } from "../builtinTools.js";
-import { rescueTextEmbeddedToolCalls } from "../toolCallTextFallback.js";
+import { rescueTextEmbeddedToolCalls } from "../../core/toolCallTextFallback.js";
 import { ToolPipeline } from "../toolPipeline.js";
 import { HookEngine } from "../hookEngine.js";
 import { PermissionGate } from "../permissionGate.js";

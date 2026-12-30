@@ -20,7 +20,7 @@ import {
   serializeToolCallArgumentsForHistory,
   toOpenAIMessages,
 } from "../llmProvider.js";
-import { enforceBatchToolResultBudget } from "../../tools/outputGuard.js";
+import { enforceBatchToolResultBudget } from "../outputGuard.js";
 import type {
   AgentEvent,
   DanCoderConfig,

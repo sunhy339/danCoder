@@ -1,7 +1,7 @@
 import type { PermissionMode, ToolCall, ToolDefinition } from "../contracts/types.js";
 import { CODE_MODE_DISALLOWED_TOOLS, CODE_MODE_TOOL_NAME, type CodeModeToolInfo } from "./codeModeTool.js";
 import { CALL_DEFERRED_TOOL_NAME, resolveEffectiveSchedulingCall } from "./deferredToolBridge.js";
-import { normalizeToolArguments, tryRepairMalformedJson } from "./toolCallAdapter.js";
+import { normalizeToolArguments, tryRepairMalformedJson } from "../core/toolCallAdapter.js";
 import { normalizeCanonicalEditPath } from "./toolScheduling.js";
 
 export const SEQUENTIAL_SAFE_TOOLS = new Set([

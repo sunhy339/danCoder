@@ -13,7 +13,6 @@ import type { SessionStore } from "./sessionStore.js";
 import { collectAssistantStep } from "./llmProvider.js";
 import { synthesizeStepLimitWrapUp, tryRecoverFromStreamError, type StreamErrorRecoveryState } from "./reactRecovery.js";
 import { recordUsageEntry } from "./usageLedger.js";
-import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { createTurnBudgetTracker } from "./tokenBudget.js";
 import { estimateUsageCostUsd } from "./costEstimator.js";
 import { deriveTurnVerificationState, hasPassingEmpiricalEvidenceForEpoch } from "./verificationEvidence.js";
@@ -23,7 +22,7 @@ import {
   drainSteerNotesToSession, evaluateCircuitBreakerTrip, formatDrainedSteerNotes,
   MAX_OUTPUT_TOKENS_RECOVERY_LIMIT, maybeInjectTaskReminder, persistSyntheticAbortedResults,
   REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD, runPreStepAutoCompaction, TASK_REMINDER_TURN_INTERVAL,
-  type ActivePlanStatus, type LoopTransitionReason, type ToolPipelineExecutor,
+  type ActivePlanStatus, type LoopTransitionReason, type StreamingToolRunner, type ToolPipelineExecutor,
 } from "./reactLoopHelpers.js";
 import { runPostReplyStopGates, type StopGateMutableState } from "./reactLoopStopGates.js";
 import { dispatchAndRecordToolBatch, type ToolDispatchState } from "./reactLoopToolDispatch.js";

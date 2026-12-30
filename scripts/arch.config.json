@@ -13,7 +13,7 @@
     },
     {
       "fromPrefix": "src/core/",
-      "allowTargets": ["contracts", "tools"]
+      "allowTargets": ["contracts"]
     },
     {
       "fromPrefix": "src/tools/",

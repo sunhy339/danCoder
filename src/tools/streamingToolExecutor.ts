@@ -1,20 +1,7 @@
 import type { ToolCall, ToolCallBatch, ToolResult, ToolResultBatch } from "../contracts/types.js";
+import type { StreamingToolRunner } from "../core/reactLoopHelpers.js";
 
-export interface StreamingToolRunner {
-  /** Called as soon as a tool call finishes streaming from the LLM. */
-  enqueue(call: ToolCall): void;
-  /** Cancels any speculative in-flight early tool runs (e.g. stream error/fallback/abort). */
-  discard(): void;
-  /**
-   * Awaits any early-started read-only tools, executes remaining queued tools via the
-   * order-preserving batch executor, and returns results strictly in original `allCalls` order.
-   */
-  finalize(allCalls: ToolCall[], turnId: string, step: number): Promise<ToolResultBatch>;
-  /** Diagnostic count of tool calls that launched early during LLM streaming. */
-  getEarlyStartedCount(): number;
-  /** Call IDs of speculative tools that were started early during streaming. */
-  getEarlyStartedCallIds(): string[];
-}
+export type { StreamingToolRunner };
 
 export interface StreamingToolExecutorHooks {
   /** Returns true only for concurrency-safe, read-only, non-interactive tools that never prompt. */

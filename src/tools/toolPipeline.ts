@@ -29,7 +29,7 @@ import {
   TOOL_SEARCH_NAME,
 } from "./deferredToolBridge.js";
 import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
-import { normalizeToolArguments, resolveCanonicalToolName } from "./toolCallAdapter.js";
+import { normalizeToolArguments, resolveCanonicalToolName } from "../core/toolCallAdapter.js";
 import {
   COORDINATOR_MODE_ALLOWED_TOOLS,
   listReadOnlyCodeModeTools,

@@ -12,7 +12,7 @@ import { runSessionCompaction } from "./contextCompactionRunner.js";
 import { buildAdaptedBasePrompt, type RuntimeToolManifest } from "./promptAdapter.js";
 import { loadInstructionSections } from "./instructionLoader.js";
 import { detectWorkspaceLayout } from "./workspaceBoundary.js";
-import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
+import { resolveCanonicalToolName } from "./toolCallAdapter.js";
 import {
   computeAutoCompactThreshold,
   computeSafeMicroCompactCutoff,

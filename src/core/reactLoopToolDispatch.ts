@@ -9,9 +9,9 @@ import type {
 import type { AgentEventBus } from "./eventBus.js";
 import type { ContextManager } from "./contextManager.js";
 import type { SessionStore } from "./sessionStore.js";
-import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
-import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
-import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
+import { enforceBatchToolResultBudget } from "./outputGuard.js";
+import { normalizeToolArguments, resolveCanonicalToolName } from "./toolCallAdapter.js";
+import type { StreamingToolRunner } from "./reactLoopHelpers.js";
 import { isTrackedDocumentDeliverablePath } from "./deliverableQualityGate.js";
 import { makeCommandEvidence, parseVerificationFailureMeta } from "./verificationEvidence.js";
 import {

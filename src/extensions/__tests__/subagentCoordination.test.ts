@@ -7,7 +7,7 @@ import {
   resolveEffectiveUpstreamAgentIds,
   waitForUpstreamContracts,
 } from "../subagentCoordinationHelpers.js";
-import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
+import { normalizeToolArguments } from "../../core/toolCallAdapter.js";
 
 function makeStubRecord(overrides: Partial<SubagentRecord> & { id: string; role: string }): SubagentRecord {
   return {

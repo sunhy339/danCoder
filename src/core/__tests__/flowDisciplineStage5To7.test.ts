@@ -18,7 +18,7 @@ import { classifyUserInputIntent } from "../../input/inputIntent.js";
 import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
 import { NativeOsSandbox, hasDangerousShellPrimitive, normalizePowerShellAltDashes } from "../../tools/sandbox.js";
-import { formatZodValidationErrorForLLM } from "../../tools/toolCallAdapter.js";
+import { formatZodValidationErrorForLLM } from "../toolCallAdapter.js";
 import { ToolPipeline } from "../../tools/toolPipeline.js";
 import { SkillLoader } from "../../extensions/skillLoader.js";
 import { expandMcpEnvString, normalizeMcpToolName } from "../../extensions/mcpClient.js";
