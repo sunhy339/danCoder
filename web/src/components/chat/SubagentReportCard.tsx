@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { AlertTriangle, Bot, Check, CheckCircle2, Copy, XCircle } from "lucide-react";
+import { AlertTriangle, Bot, Check, CheckCircle2, Copy, Loader2, XCircle } from "lucide-react";
 import { MarkdownView } from "../MarkdownView";
 import { ActivityJsonCard } from "./ActivityToolCards";
 import {
@@ -16,6 +16,7 @@ export interface SubagentReportCardProps {
   severity: ToolErrorSeverity;
   durationMs?: number;
   args: Record<string, unknown>;
+  statusOverride?: "running" | "completed" | "aborted" | "error";
 }
 
 export const SubagentReportCard: React.FC<SubagentReportCardProps> = ({
@@ -24,6 +25,7 @@ export const SubagentReportCard: React.FC<SubagentReportCardProps> = ({
   severity,
   durationMs,
   args,
+  statusOverride,
 }) => {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -38,8 +40,11 @@ export const SubagentReportCard: React.FC<SubagentReportCardProps> = ({
   const durationText = durationMs ? fmtDuration(durationMs) : "";
   const hasArgs = Object.keys(args).length > 0;
 
-  const isAborted = parsed?.status === "aborted";
-  const isFailed = !isAborted && (parsed?.status === "error" || (isError && severity === "blocking"));
+  const isRunning = statusOverride === "running";
+  const isAborted = statusOverride ? statusOverride === "aborted" : parsed?.status === "aborted";
+  const isFailed = statusOverride
+    ? statusOverride === "error"
+    : !isAborted && (parsed?.status === "error" || (isError && severity === "blocking"));
   const rawBody = parsed ? parsed.body : (output || "").trim();
   const cleanBody = rawBody.replace(/^\[Subagent aborted\]\s*/i, "").trim();
   const isEmpty = !cleanBody;
@@ -47,13 +52,21 @@ export const SubagentReportCard: React.FC<SubagentReportCardProps> = ({
   const lineCount = useMemo(() => (cleanBody ? cleanBody.split("\n").length : 0), [cleanBody]);
   const isLong = cleanBody.length > 900 || lineCount > 14;
 
-  const borderCls = isFailed
-    ? "border-[var(--dc-er-border)]"
-    : isAborted || severity === "recovered"
-      ? "border-[var(--dc-wn-border)]"
-      : "border-[var(--dc-border)]";
+  const borderCls = isRunning
+    ? "border-[var(--dc-info-border)]"
+    : isFailed
+      ? "border-[var(--dc-er-border)]"
+      : isAborted || severity === "recovered"
+        ? "border-[var(--dc-wn-border)]"
+        : "border-[var(--dc-border)]";
 
-  const statusBadge = isAborted
+  const statusBadge = isRunning
+    ? {
+        label: "进行中",
+        cls: "bg-[var(--dc-info-soft)] text-[var(--dc-info-ink)]",
+        icon: <Loader2 className="h-3 w-3 animate-spin" />,
+      }
+    : isAborted
     ? {
         label: "已中止",
         cls: "bg-[var(--dc-wn-soft)] text-[var(--dc-wn-ink)]",

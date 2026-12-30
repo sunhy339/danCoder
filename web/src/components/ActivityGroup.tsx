@@ -46,6 +46,7 @@ interface ActivityGroupProps {
   defaultExpanded?: boolean;
   pendingApprovalCallIds?: Set<string>;
   subagents?: AppState["subagents"];
+  sessionBusy?: boolean;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
   onOpenSubagent?: (id: string) => void;
@@ -82,6 +83,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
   defaultExpanded = false,
   pendingApprovalCallIds,
   subagents,
+  sessionBusy,
   onOpenDiffTab,
   onOpenFileTab,
   onOpenSubagent,
@@ -115,7 +117,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
   );
   const [openRowIds, setOpenRowIds] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
-    for (const it of items) {
+    for (const it of regularItems) {
       const saved = disclosureMemory.get(`row:${it.id}`);
       if (saved !== undefined) initial[it.id] = saved;
     }
@@ -128,13 +130,12 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
     if (defaultExpanded) {
       setGroupOpen(true);
       const allOpen: Record<string, boolean> = {};
-      for (const it of items) allOpen[it.id] = true;
+      for (const it of regularItems) allOpen[it.id] = true;
       setOpenRowIds(allOpen);
     } else if (!running && !userToggledRef.current) {
-      setOpenRowIds({});
       setGroupOpen(false);
     }
-  }, [defaultExpanded, items.length]);
+  }, [defaultExpanded, running, regularItems]);
 
   useEffect(() => {
     if (running) {
@@ -172,6 +173,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
         groupId={effectiveGroupId}
         items={subagentItems}
         subagents={subagents}
+        sessionBusy={sessionBusy}
         onOpenSubagent={onOpenSubagent}
       />
     );
@@ -207,6 +209,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
             groupId={effectiveGroupId}
             items={subagentItems}
             subagents={subagents}
+            sessionBusy={sessionBusy}
             onOpenSubagent={onOpenSubagent}
           />
         )}
@@ -494,6 +497,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
         groupId={effectiveGroupId}
         items={subagentItems}
         subagents={subagents}
+        sessionBusy={sessionBusy}
         onOpenSubagent={onOpenSubagent}
       />
     )}

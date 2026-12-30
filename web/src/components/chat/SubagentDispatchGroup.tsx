@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from "react";
+import React, { memo, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -11,203 +11,57 @@ import {
 import { ToolDetail } from "./ToolDetail";
 import { SubagentReportCard } from "./SubagentReportCard";
 import {
-  computeToolErrorSeverity,
   fmtDuration,
   formatCompactTokens,
-  formatSubagentDisplayName,
-  formatSubagentRoleLabel,
-  formatSubagentStep,
-  parseSubagentReport,
   type ActivityTimelineItem,
 } from "../../lib/activityModel";
-import { unwrapDeferredToolItem } from "../../lib/activitySubagentFormat";
-import type { AppState, TimelineItem } from "../../types";
+import {
+  buildSubagentEntries,
+  isSubagentDispatchTool,
+} from "../../lib/subagentDispatchModel";
+import type { AppState } from "../../types";
 import { disclosureMemory } from "../../lib/virtualHeightCache";
 
-type ToolTimelineItem = Extract<TimelineItem, { kind: "tool" }>;
-type LiveSubagent = NonNullable<AppState["subagents"]>[number];
-
-export function isSubagentDispatchTool(item: ActivityTimelineItem): item is ToolTimelineItem {
-  if (item.kind !== "tool") return false;
-  const eff = (unwrapDeferredToolItem(item)?.toolName ?? item.toolName).toLowerCase();
-  return eff === "delegate_subagent" || eff === "spawn_subagent" || eff === "check_subagent";
-}
-
-interface SubagentCardEntry {
-  key: string;
-  primaryItem: ToolTimelineItem;
-  primaryIdx: number;
-  effToolName: string;
-  agentId: string;
-  title: string;
-  tag: string;
-  subtitle: string;
-  status: "running" | "completed" | "aborted" | "error";
-  durationMs: number;
-  traceCount?: number;
-  tokens?: number;
-  liveMatch?: LiveSubagent;
-}
-
-function extractAgentId(item: ToolTimelineItem, parsedId?: string): string {
-  if (parsedId) return parsedId;
-  const args = item.args ?? {};
-  for (const k of ["agent_id", "agentId", "name", "id"]) {
-    const v = args[k];
-    if (typeof v === "string" && v.trim()) return v.trim();
-  }
-  const out = item.output ?? "";
-  const m =
-    /agent_id["']?\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)/i.exec(out) ||
-    /\(#([a-zA-Z0-9_.-]+)\)/.exec(out);
-  return m?.[1]?.trim() ?? "";
-}
-
-function extractOneLineSummary(raw?: string): string {
-  if (!raw) return "";
-  const lines = raw
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((l) => l.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").replace(/\*\*/g, "").trim())
-    .filter((l) => l && !l.startsWith("```") && !l.startsWith("[Subagent"));
-  return lines[0] ?? "";
-}
-
-function buildSubagentEntries(
-  items: readonly ActivityTimelineItem[],
-  subagents?: AppState["subagents"],
-): { entries: SubagentCardEntry[]; hasDelegate: boolean } {
-  const byAgent = new Map<string, SubagentCardEntry>();
-  const ordered: SubagentCardEntry[] = [];
-  let hasDelegate = false;
-
-  for (let i = 0; i < items.length; i += 1) {
-    const raw = items[i];
-    if (!isSubagentDispatchTool(raw)) continue;
-    const item = unwrapDeferredToolItem(raw) ?? raw;
-    const effToolName = item.toolName.toLowerCase();
-    if (effToolName === "delegate_subagent" || effToolName === "spawn_subagent") {
-      hasDelegate = true;
-    }
-
-    const parsed = parseSubagentReport(item.output);
-    const agentId = extractAgentId(item, parsed?.agentId);
-    const liveMatch = agentId
-      ? subagents?.find((s) => s.id === agentId || s.id.toLowerCase() === agentId.toLowerCase())
-      : undefined;
-
-    const rawRole =
-      parsed?.role ||
-      (typeof item.args?.role === "string" ? item.args.role : "") ||
-      liveMatch?.role ||
-      "";
-    const rawTask =
-      (typeof item.args?.task === "string" ? item.args.task : "") ||
-      (typeof item.args?.prompt === "string" ? item.args.prompt : "") ||
-      liveMatch?.task ||
-      "";
-
-    const roleLabel = formatSubagentRoleLabel(rawRole);
-    const displayName = formatSubagentDisplayName(rawRole, rawTask, agentId);
-    const title =
-      agentId && rawRole && displayName.toLowerCase() !== roleLabel.toLowerCase()
-        ? `${roleLabel} · ${displayName}`
-        : displayName || roleLabel || "子代理";
-
-    const tag =
-      parsed?.model ||
-      (rawRole && rawRole.toLowerCase() !== title.toLowerCase() ? rawRole : "") ||
-      (agentId ? `#${agentId}` : "");
-
-    const liveStatus = liveMatch?.status?.toLowerCase();
-    let status: SubagentCardEntry["status"] = "completed";
-    if (item.status === "running" || liveStatus === "running" || liveStatus === "queued") {
-      status = "running";
-    } else if (parsed?.status === "aborted" || liveStatus === "aborted" || liveStatus === "stopped") {
-      status = "aborted";
-    } else if (
-      parsed?.status === "error" ||
-      liveStatus === "error" ||
-      liveStatus === "failed" ||
-      (item.status === "error" && computeToolErrorSeverity(items, i) === "blocking")
-    ) {
-      status = "error";
-    }
-
-    const liveStep = formatSubagentStep(liveMatch?.lastStep);
-    const reportLine = extractOneLineSummary(parsed?.body ?? (item.output && !item.output.startsWith("{") ? item.output : ""));
-    const taskLine = rawTask.replace(/\s+/g, " ").trim();
-    const subtitle =
-      status === "running"
-        ? liveStep || taskLine || "正在执行委派任务..."
-        : reportLine || liveStep || taskLine || "任务执行完成";
-
-    const liveDurationMs =
-      liveMatch && liveMatch.startedAt
-        ? Math.max(0, (liveMatch.finishedAt ?? Date.now()) - liveMatch.startedAt)
-        : 0;
-    const durationMs = Math.max(item.durationMs ?? 0, liveDurationMs);
-    const traceCount = liveMatch?.traceCount;
-    const tokens = parsed?.tokens ?? liveMatch?.tokens;
-
-    const dedupeKey = agentId ? `agent:${agentId.toLowerCase()}` : `item:${item.id}`;
-    const existing = byAgent.get(dedupeKey);
-    if (existing) {
-      existing.primaryItem = item;
-      existing.primaryIdx = i;
-      existing.status = status;
-      existing.durationMs = Math.max(existing.durationMs, durationMs);
-      if (subtitle) existing.subtitle = subtitle;
-      if (tag && !existing.tag) existing.tag = tag;
-      if (typeof traceCount === "number" && traceCount > 0) existing.traceCount = traceCount;
-      if (typeof tokens === "number" && tokens > 0) existing.tokens = tokens;
-      if (liveMatch) existing.liveMatch = liveMatch;
-    } else {
-      const entry: SubagentCardEntry = {
-        key: dedupeKey,
-        primaryItem: item,
-        primaryIdx: i,
-        effToolName,
-        agentId,
-        title,
-        tag,
-        subtitle,
-        status,
-        durationMs,
-        traceCount,
-        tokens,
-        liveMatch,
-      };
-      byAgent.set(dedupeKey, entry);
-      ordered.push(entry);
-    }
-  }
-
-  return { entries: ordered, hasDelegate };
-}
+export { isSubagentDispatchTool };
 
 interface SubagentDispatchGroupProps {
   groupId: string;
   items: ActivityTimelineItem[];
   subagents?: AppState["subagents"];
+  sessionBusy?: boolean;
   onOpenSubagent?: (id: string) => void;
 }
 
 export const SubagentDispatchGroup: React.FC<SubagentDispatchGroupProps> = memo(
-  ({ groupId, items, subagents, onOpenSubagent }) => {
+  ({ groupId, items, subagents, sessionBusy, onOpenSubagent }) => {
+    const [nowMs, setNowMs] = useState(() => Date.now());
     const { entries, hasDelegate } = useMemo(
-      () => buildSubagentEntries(items, subagents),
-      [items, subagents],
+      () => buildSubagentEntries(items, subagents, nowMs, { sessionBusy }),
+      [items, subagents, nowMs, sessionBusy],
     );
 
     const memKey = `subgrp:${groupId}`;
     const savedOpen = disclosureMemory.get(memKey);
     const [groupOpen, setGroupOpen] = useState(savedOpen !== undefined ? savedOpen : true);
-    const [openResultKeys, setOpenResultKeys] = useState<Record<string, boolean>>({});
+    const [openResultKeys, setOpenResultKeys] = useState<Record<string, boolean>>(() => {
+      const initial: Record<string, boolean> = {};
+      for (const entry of entries) {
+        const saved = disclosureMemory.get(`subres:${groupId}:${entry.key}`);
+        if (saved !== undefined) initial[entry.key] = saved;
+      }
+      return initial;
+    });
+
+    const anyRunning = entries.some((e) => e.status === "running");
+
+    useEffect(() => {
+      if (!anyRunning) return;
+      const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+      return () => window.clearInterval(timer);
+    }, [anyRunning]);
 
     if (entries.length === 0) return null;
 
-    const anyRunning = entries.some((e) => e.status === "running");
     const anyError = entries.some((e) => e.status === "error");
     const anyAborted = entries.some((e) => e.status === "aborted");
 
@@ -220,7 +74,11 @@ export const SubagentDispatchGroup: React.FC<SubagentDispatchGroupProps> = memo(
     };
 
     const toggleResult = (key: string) => {
-      setOpenResultKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+      setOpenResultKeys((prev) => {
+        const nextVal = !prev[key];
+        disclosureMemory.set(`subres:${groupId}:${key}`, nextVal);
+        return { ...prev, [key]: nextVal };
+      });
     };
 
     const headerLabel = hasDelegate
@@ -229,7 +87,7 @@ export const SubagentDispatchGroup: React.FC<SubagentDispatchGroupProps> = memo(
 
     const headerPill = anyRunning
       ? {
-          cls: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+          cls: "bg-[var(--dc-info-soft)] text-[var(--dc-info-ink)]",
           icon: <Loader2 className="h-3 w-3 animate-spin" />,
           text: "进行中",
         }
@@ -280,7 +138,7 @@ export const SubagentDispatchGroup: React.FC<SubagentDispatchGroupProps> = memo(
               const isResultOpen = Boolean(openResultKeys[entry.key]);
               const badgeStyle =
                 entry.status === "running"
-                  ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+                  ? "bg-[var(--dc-info-soft)] text-[var(--dc-info)]"
                   : entry.status === "error"
                     ? "bg-[var(--dc-er-soft)] text-[var(--dc-er)]"
                     : entry.status === "aborted"
@@ -293,20 +151,30 @@ export const SubagentDispatchGroup: React.FC<SubagentDispatchGroupProps> = memo(
               } else if (entry.tokens && entry.tokens > 0) {
                 metaParts.push(`${formatCompactTokens(entry.tokens)} tokens`);
               }
-              const durStr = entry.status === "running" && entry.durationMs === 0
-                ? "运行中"
-                : fmtDuration(entry.durationMs);
+              const durStr =
+                entry.status === "running" && entry.durationMs === 0
+                  ? "运行中"
+                  : fmtDuration(entry.durationMs);
               if (durStr) metaParts.push(durStr);
 
-              const severity = computeToolErrorSeverity(items, entry.primaryIdx);
+              const severity = entry.status === "error" ? "blocking" : "none";
 
               return (
                 <div key={entry.key} className="px-3.5 py-2.5">
                   <div className="flex items-center justify-between gap-3">
                     {/* Left: Soft square icon badge + two-line title/summary */}
                     <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isResultOpen}
                       onClick={() => toggleResult(entry.key)}
-                      className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleResult(entry.key);
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--dc-brand-border)]"
                     >
                       <div
                         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${badgeStyle}`}
@@ -393,7 +261,8 @@ export const SubagentDispatchGroup: React.FC<SubagentDispatchGroupProps> = memo(
                               isError={resolved.status === "error"}
                               severity={severity}
                               durationMs={entry.durationMs}
-                              args={resolved.args || {}}
+                              args={entry.delegateArgs ?? resolved.args ?? {}}
+                              statusOverride={entry.status}
                             />
                           )
                         }

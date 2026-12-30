@@ -91,6 +91,7 @@ export const MessageEntryRenderer: React.FC<MessageEntryRendererProps> = ({
           defaultExpanded={false}
           pendingApprovalCallIds={pendingApprovalCallIds}
           subagents={subagents}
+          sessionBusy={busy}
           onOpenDiffTab={onOpenDiffTab}
           onOpenFileTab={onOpenFileTab}
           onOpenSubagent={onOpenSubagent}
