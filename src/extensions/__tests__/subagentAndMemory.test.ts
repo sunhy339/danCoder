@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
@@ -595,7 +595,13 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
       "utf8",
     );
 
-    const loader = new SkillLoader(root);
+    const homeSpy = vi.spyOn(os, "homedir").mockReturnValue(root);
+    let loader: SkillLoader;
+    try {
+      loader = new SkillLoader(root);
+    } finally {
+      homeSpy.mockRestore();
+    }
     // Conditional skill is omitted from static system prompt catalog; global skill is present
     const catalog = loader.buildPromptSection();
     expect(catalog).toContain("general-helper");
