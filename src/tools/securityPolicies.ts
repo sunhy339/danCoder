@@ -1,5 +1,5 @@
 import path from "node:path";
-import { getDestructiveCommandWarning } from "./sandbox.js";
+import { getDestructiveCommandWarning } from "./sandboxShellGuards.js";
 
 const PROTECTED_WRITE_BASENAMES = new Set([
   ".env",

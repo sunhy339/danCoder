@@ -6,8 +6,8 @@ import type { ChatMessage, DanCoderConfig, ProviderProfile, ReasoningEffort, Too
 import { AgentEventBus } from "../core/eventBus.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { listAllAgentRoles, type AgentRoleDef } from "./agentRoleStore.js";
-import type { SkillLoader } from "./skillLoader.js";
 import { buildSubagentRuntime } from "./subagentRuntimeBuilder.js";
+export { createSubagentSkillTool } from "./subagentRuntimeBuilder.js";
 import type { SubagentDependencies, SubagentRecord, SubagentWorktreeDiff, SubagentWorktreeMergeResult } from "./subagentRunner.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
 
@@ -93,38 +93,6 @@ export function formatAvailableModelCatalog(config: DanCoderConfig): string {
     parts.push(label);
   }
   return parts.join(", ");
-}
-
-export function createSubagentSkillTool(skillLoader: SkillLoader): ToolDefinition<{ name: string }> {
-  const loaded = new Set<string>();
-  return {
-    name: "load_skill",
-    description:
-      "Load the full SKILL.md instructions for a listed skill whenever the delegated task matches that skill's specialized domain (e.g. ui-ux-pro-max, ui-styling, design, tdd, diagnosing-bugs).",
-    readOnly: true,
-    riskLevel: "safe",
-    schema: z.object({ name: z.string().min(1) }),
-    jsonSchema: {
-      type: "object",
-      properties: { name: { type: "string", description: "Skill name from the Available Skills list" } },
-      required: ["name"],
-    },
-    execute: async (args) => {
-      const meta = skillLoader.getSkill(args.name);
-      if (!meta) {
-        const names = skillLoader.listSkills().map((s) => s.name).join(", ");
-        return { output: `Skill "${args.name}" not found. Available skills: ${names || "(none)"}`, isError: true };
-      }
-      const key = meta.name.toLowerCase();
-      if (loaded.has(key)) {
-        return { output: `Skill "${meta.name}" is already loaded above; follow those instructions directly.` };
-      }
-      const body = skillLoader.readSkillBody(args.name);
-      if (!body) return { output: `Skill "${args.name}" has empty or unreadable SKILL.md.`, isError: true };
-      loaded.add(key);
-      return { output: `<skill name="${meta.name}" source="${meta.filePath}">\n${body}\n</skill>` };
-    },
-  };
 }
 
 export interface SubagentWorktreeHost {
