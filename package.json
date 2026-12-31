@@ -2,7 +2,8 @@
   "name": "dancoder",
   "version": "0.2.21",
   "description": "DanCoder — AI Coding Agent Desktop & CLI",
-  "author": "DanCoder",
+  "homepage": "https://github.com/sunhy339/danCoder",
+  "author": "DanCoder <sunhy339@users.noreply.github.com>",
   "type": "module",
   "main": "electron/main.cjs",
   "bin": {
