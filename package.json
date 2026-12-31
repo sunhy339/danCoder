@@ -1,6 +1,6 @@
 {
   "name": "dancoder",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "description": "DanCoder — AI Coding Agent Desktop & CLI",
   "author": "DanCoder",
   "type": "module",
@@ -17,6 +17,7 @@
     "dist:win": "npm run build && electron-builder --win nsis",
     "dist:win:portable": "npm run build && electron-builder --win portable",
     "dist:mac": "npm run build && electron-builder --mac",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
     "prepare": "node -e \"try{require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "check:arch": "node scripts/check-arch.mjs",
@@ -109,9 +110,37 @@
     "mac": {
       "icon": "build/icon.png",
       "category": "public.app-category.developer-tools",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
       "target": [
-        "dmg"
-      ]
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
     }
   }
 }
